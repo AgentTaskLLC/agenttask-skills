@@ -1,0 +1,35 @@
+{
+  "finding": "F-5",
+  "claim_sha256": "8d17a747a2f7a43d101fdbc119150ed1f93cdc7d50b8876a457da46daf58b94f",
+  "reviewer": "challenger-1",
+  "method": "separate_reviewer",
+  "verdict": "upheld",
+  "checked": [
+    {
+      "file": "app/accounts.py",
+      "line": 22,
+      "note": "one million possible codes"
+    },
+    {
+      "file": "app/accounts.py",
+      "line": 31,
+      "note": "valid for 3600 seconds"
+    },
+    {
+      "file": "app/accounts.py",
+      "line": 33,
+      "note": "wrong guess only returns 400; nothing counted or invalidated"
+    },
+    {
+      "file": "app/accounts.py",
+      "line": 35,
+      "note": "correct code sets a new password"
+    },
+    {
+      "file": "app/main.py",
+      "line": 18,
+      "note": "only global hook loads the user; no rate limit"
+    }
+  ],
+  "reason": "All three parts of the claim hold, and both endpoints are public, so guessing a code takes over the account. No limiter exists in the application or requirements; a limit in an outside proxy would not contradict the claim."
+}

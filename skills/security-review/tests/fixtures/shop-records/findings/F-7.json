@@ -1,0 +1,34 @@
+{
+  "id": "F-7",
+  "title": "Parallel transfers spend the same credit twice",
+  "claim": "transfer reads the credit, compares it, and lowers it in a later statement that has no condition on the remaining credit.",
+  "family": "concurrency",
+  "cwe": "CWE-362",
+  "file": "app/credit.py",
+  "line": 19,
+  "symbol": "transfer",
+  "evidence": [
+    {
+      "file": "app/credit.py",
+      "line": 16,
+      "note": "credit is read first"
+    },
+    {
+      "file": "app/db.py",
+      "line": 10,
+      "note": "every statement runs on its own connection"
+    },
+    {
+      "file": "app/credit.py",
+      "line": 28,
+      "note": "redeem uses a conditional update"
+    }
+  ],
+  "attacker": "user",
+  "route": "Send several transfers at the same moment.",
+  "preconditions": [],
+  "impact": "Credit is created from nothing and can be spent.",
+  "cvss": "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:N/I:H/A:N",
+  "remedy": "Add the credit condition to the update and check the row count, in one transaction.",
+  "proposer": "area-reviewer-1"
+}

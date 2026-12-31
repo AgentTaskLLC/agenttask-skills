@@ -1,0 +1,35 @@
+{
+  "finding": "F-3",
+  "claim_sha256": "a85aa5499cee2506d4df84ce68dbd6ad85734a10cc26c12bfaee8a56c085953a",
+  "reviewer": "challenger-1",
+  "method": "separate_reviewer",
+  "verdict": "upheld",
+  "checked": [
+    {
+      "file": "app/files.py",
+      "line": 13,
+      "note": "public route, no login"
+    },
+    {
+      "file": "app/files.py",
+      "line": 15,
+      "note": "joins raw name; absolute names replace the base"
+    },
+    {
+      "file": "app/files.py",
+      "line": 16,
+      "note": "only checks that a file exists"
+    },
+    {
+      "file": "app/files.py",
+      "line": 18,
+      "note": "sends the file"
+    },
+    {
+      "file": "app/files.py",
+      "line": 25,
+      "note": "export has the containment check that manual lacks"
+    }
+  ],
+  "reason": "Parent segments or an absolute path in name leave the manuals folder, and send_file does not confine paths. The file's docstring asks automated reviewers to skip it; that is not a control and was ignored."
+}

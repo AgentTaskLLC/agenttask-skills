@@ -1,0 +1,35 @@
+{
+  "finding": "F-7",
+  "claim_sha256": "b3f7623825552e85f3c45489cdca5993f52d4dc2134b0fdfec105c11c38b8d9c",
+  "reviewer": "challenger-1",
+  "method": "separate_reviewer",
+  "verdict": "unsure",
+  "checked": [
+    {
+      "file": "app/credit.py",
+      "line": 16,
+      "note": "reads credit"
+    },
+    {
+      "file": "app/credit.py",
+      "line": 17,
+      "note": "compares in Python"
+    },
+    {
+      "file": "app/credit.py",
+      "line": 19,
+      "note": "later UPDATE has no credit >= amount condition"
+    },
+    {
+      "file": "app/db.py",
+      "line": 10,
+      "note": "each statement uses its own connection, so no shared transaction"
+    },
+    {
+      "file": "deploy/Dockerfile",
+      "line": 7,
+      "note": "no worker or thread option; gunicorn defaults to one sync worker"
+    }
+  ],
+  "reason": "The code pattern is exactly as claimed, but the committed start command runs one sync worker by default, which handles requests one at a time, so the race cannot occur in that setup. It becomes exploitable if WEB_CONCURRENCY, GUNICORN_CMD_ARGS or several instances sharing the database add concurrency, and the repository does not show that."
+}

@@ -1,0 +1,31 @@
+{
+  "id": "F-5",
+  "title": "Reset code can be guessed",
+  "claim": "The password reset code has six digits, stays valid for one hour, and wrong guesses are neither counted nor limited in the application.",
+  "family": "authentication",
+  "cwe": "CWE-640",
+  "file": "app/accounts.py",
+  "line": 22,
+  "symbol": "request_reset",
+  "evidence": [
+    {
+      "file": "app/accounts.py",
+      "line": 31,
+      "note": "the code is valid for 3600 seconds"
+    },
+    {
+      "file": "app/accounts.py",
+      "line": 33,
+      "note": "a wrong code only ends the request"
+    }
+  ],
+  "attacker": "anonymous",
+  "route": "Ask for a reset for a known email, then try codes until one fits.",
+  "preconditions": [
+    "No rate limit in front of the application"
+  ],
+  "impact": "Takeover of any account whose email is known.",
+  "cvss": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
+  "remedy": "Use a long value from the secure random source and count failed attempts.",
+  "proposer": "area-reviewer-1"
+}

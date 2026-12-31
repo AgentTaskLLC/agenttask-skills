@@ -1,0 +1,25 @@
+{
+  "finding": "F-4",
+  "claim_sha256": "e25524da45f6a9e4c33f123f934b15afa54a90bb01eb9122ea9e79a6d74b2bcc",
+  "reviewer": "challenger-1",
+  "method": "separate_reviewer",
+  "verdict": "upheld",
+  "checked": [
+    {
+      "file": "app/webhooks.py",
+      "line": 12,
+      "note": "any signed-in user, no owner or admin check"
+    },
+    {
+      "file": "app/webhooks.py",
+      "line": 14,
+      "note": "url from the JSON body goes straight to requests.post"
+    },
+    {
+      "file": "app/webhooks.py",
+      "line": 15,
+      "note": "returns status and up to 2000 characters of the body"
+    }
+  ],
+  "reason": "A signed-in user picks the full destination, including internal hosts, and reads the response. There is no scheme, host or address check; the request is always a POST with a fixed JSON body, which narrows but does not remove the impact."
+}

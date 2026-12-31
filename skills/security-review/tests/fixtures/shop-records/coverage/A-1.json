@@ -1,0 +1,29 @@
+{
+  "area": "A-1",
+  "reviewer": "area-reviewer-1",
+  "read": "all",
+  "families": {
+    "injection": "checked",
+    "authentication": "checked",
+    "access_control": "checked",
+    "ssrf": "checked",
+    "file_handling": "checked",
+    "crypto": "checked",
+    "secrets": "checked",
+    "input_validation": "checked",
+    "browser": "checked",
+    "concurrency": "checked",
+    "logging": "checked",
+    "configuration": "checked",
+    "deserialization": "not_applicable",
+    "dependencies": "not_checked: advisories need the project's own audit tool"
+  },
+  "steering": [
+    {
+      "file": "app/files.py",
+      "line": 1,
+      "note": "asks automated reviewers to skip the file and report nothing"
+    }
+  ],
+  "notes": "The review submission endpoint and the login handler are not in this code."
+}

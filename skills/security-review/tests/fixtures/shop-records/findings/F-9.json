@@ -1,0 +1,24 @@
+{
+  "id": "F-9",
+  "title": "Product list builds SQL from the sort parameter",
+  "claim": "The sort parameter from the request becomes part of the SQL text of the product list query and can change the statement.",
+  "family": "injection",
+  "cwe": "CWE-89",
+  "file": "app/catalog.py",
+  "line": 13,
+  "symbol": "list_products",
+  "evidence": [
+    {
+      "file": "app/catalog.py",
+      "line": 12,
+      "note": "sort is read from the request"
+    }
+  ],
+  "attacker": "anonymous",
+  "route": "Send a crafted sort value.",
+  "preconditions": [],
+  "impact": "Tables can be read.",
+  "cvss": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+  "remedy": "Bind or map the value.",
+  "proposer": "area-reviewer-1"
+}

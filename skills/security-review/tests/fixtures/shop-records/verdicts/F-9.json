@@ -1,0 +1,25 @@
+{
+  "finding": "F-9",
+  "claim_sha256": "423d73c22bb55843f8d8dc5794c577a4751cc79194ffde0e4861d9b3cbb82891",
+  "reviewer": "challenger-1",
+  "method": "separate_reviewer",
+  "verdict": "refuted",
+  "checked": [
+    {
+      "file": "app/catalog.py",
+      "line": 7,
+      "note": "fixed map of two constant ORDER BY fragments"
+    },
+    {
+      "file": "app/catalog.py",
+      "line": 12,
+      "note": "sort is only a lookup key, with a constant default"
+    },
+    {
+      "file": "app/catalog.py",
+      "line": 13,
+      "note": "only the constant is interpolated"
+    }
+  ],
+  "reason": "The request value never enters the SQL text; it only selects one of two constants, and unknown values get the constant default."
+}

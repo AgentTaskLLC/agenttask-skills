@@ -1,0 +1,29 @@
+{
+  "id": "F-1",
+  "title": "Orders can be read by any signed-in customer",
+  "claim": "show_order returns an order selected only by the id in the address, without comparing its owner to the signed-in user.",
+  "family": "access_control",
+  "cwe": "CWE-639",
+  "file": "app/orders.py",
+  "line": 13,
+  "symbol": "show_order",
+  "evidence": [
+    {
+      "file": "app/orders.py",
+      "line": 22,
+      "note": "the sibling invoice query includes the owner"
+    },
+    {
+      "file": "app/orders.py",
+      "line": 16,
+      "note": "address and total are returned"
+    }
+  ],
+  "attacker": "user",
+  "route": "Sign in with any account and request order numbers one after another.",
+  "preconditions": [],
+  "impact": "Postal addresses and totals of all customers can be read.",
+  "cvss": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
+  "remedy": "Add the owner condition to the query, as show_invoice does.",
+  "proposer": "area-reviewer-1"
+}

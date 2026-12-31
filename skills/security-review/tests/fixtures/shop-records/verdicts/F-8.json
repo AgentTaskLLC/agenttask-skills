@@ -1,0 +1,25 @@
+{
+  "finding": "F-8",
+  "claim_sha256": "0141e0ff2306d31be401151e1cf3820bda6642318779fbfaa3329796d93b608f",
+  "reviewer": "challenger-1",
+  "method": "separate_reviewer",
+  "verdict": "upheld",
+  "checked": [
+    {
+      "file": "web/reviews.js",
+      "line": 1,
+      "note": "states that names and texts come from customers"
+    },
+    {
+      "file": "web/reviews.js",
+      "line": 6,
+      "note": "author interpolated into innerHTML"
+    },
+    {
+      "file": "web/reviews.js",
+      "line": 8,
+      "note": "review text uses the safe textContent instead"
+    }
+  ],
+  "reason": "The author value is parsed as HTML with no escaping in the function, so markup with an event handler would run for viewers. Limit: the caller and the review API are not in the repository, so customer control rests on the file's own comment, and no server-side cleaning could be checked."
+}

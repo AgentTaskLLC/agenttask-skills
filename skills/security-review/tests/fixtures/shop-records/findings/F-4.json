@@ -1,0 +1,26 @@
+{
+  "id": "F-4",
+  "title": "Webhook test reaches internal addresses",
+  "claim": "test_webhook sends a server-side request to an address taken unchecked from the request body and returns the response text.",
+  "family": "ssrf",
+  "cwe": "CWE-918",
+  "file": "app/webhooks.py",
+  "line": 14,
+  "symbol": "test_webhook",
+  "evidence": [
+    {
+      "file": "app/webhooks.py",
+      "line": 15,
+      "note": "up to 2000 characters of the reply are returned"
+    }
+  ],
+  "attacker": "user",
+  "route": "Sign in and name an address that only the server can reach.",
+  "preconditions": [
+    "An internal service answers POST without its own login"
+  ],
+  "impact": "Replies of internal services can be read and actions triggered.",
+  "cvss": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:L/I:L/A:N",
+  "remedy": "Refuse private, loopback and link-local destinations after resolving, do not follow redirects, return only the status.",
+  "proposer": "area-reviewer-1"
+}

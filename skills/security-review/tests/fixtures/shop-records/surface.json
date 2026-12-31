@@ -1,0 +1,101 @@
+{
+  "hardening_pass": false,
+  "entries": [
+    {
+      "kind": "entry_point",
+      "name": "Product list and search",
+      "file": "app/catalog.py",
+      "line": 10,
+      "exposure": "anonymous",
+      "note": "Request text, no login"
+    },
+    {
+      "kind": "entry_point",
+      "name": "Manual download",
+      "file": "app/files.py",
+      "line": 13,
+      "exposure": "anonymous",
+      "note": "File name, no login"
+    },
+    {
+      "kind": "entry_point",
+      "name": "Password reset",
+      "file": "app/accounts.py",
+      "line": 19,
+      "exposure": "anonymous",
+      "note": "Email and code"
+    },
+    {
+      "kind": "entry_point",
+      "name": "Orders and invoices",
+      "file": "app/orders.py",
+      "line": 10,
+      "exposure": "authenticated",
+      "note": "Numeric ids"
+    },
+    {
+      "kind": "entry_point",
+      "name": "Webhook test",
+      "file": "app/webhooks.py",
+      "line": 11,
+      "exposure": "authenticated",
+      "note": "Address from the caller"
+    },
+    {
+      "kind": "entry_point",
+      "name": "Store credit",
+      "file": "app/credit.py",
+      "line": 10,
+      "exposure": "authenticated",
+      "note": "Changes balances"
+    },
+    {
+      "kind": "authentication",
+      "name": "Session loader",
+      "file": "app/session.py",
+      "line": 9,
+      "exposure": "anonymous",
+      "note": "Runs before every request, handlers opt in with login_required"
+    },
+    {
+      "kind": "trust_boundary",
+      "name": "Server to webhook target",
+      "file": "app/webhooks.py",
+      "line": 14,
+      "exposure": "authenticated",
+      "note": "Server network position"
+    },
+    {
+      "kind": "data_store",
+      "name": "SQLite file",
+      "file": "app/db.py",
+      "line": 28,
+      "exposure": "local",
+      "note": "Users, orders, reset codes"
+    },
+    {
+      "kind": "secret_handling",
+      "name": "Session signing key",
+      "file": "app/main.py",
+      "line": 15,
+      "exposure": "unknown",
+      "note": "Literal in source"
+    },
+    {
+      "kind": "dependency",
+      "name": "Python packages",
+      "file": "requirements.txt",
+      "line": 1,
+      "exposure": "internal",
+      "note": "Exact versions, no hashes"
+    },
+    {
+      "kind": "configuration",
+      "name": "Container",
+      "file": "deploy/Dockerfile",
+      "line": 7,
+      "exposure": "unknown",
+      "note": "Runs as an ordinary user"
+    }
+  ]
+}

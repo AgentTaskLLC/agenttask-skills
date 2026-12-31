@@ -1,0 +1,31 @@
+{
+  "id": "F-8",
+  "title": "Review author name is inserted as HTML",
+  "claim": "The author name of a review, which customers choose, is inserted into the page as HTML without escaping.",
+  "family": "browser",
+  "cwe": "CWE-79",
+  "file": "web/reviews.js",
+  "line": 6,
+  "symbol": "showReviews",
+  "evidence": [
+    {
+      "file": "web/reviews.js",
+      "line": 1,
+      "note": "names come from customers"
+    },
+    {
+      "file": "web/reviews.js",
+      "line": 8,
+      "note": "the review text uses the text property"
+    }
+  ],
+  "attacker": "user",
+  "route": "Choose a name that contains markup and post a review.",
+  "preconditions": [
+    "The server does not clean names, its code is not here"
+  ],
+  "impact": "Script runs for every visitor of the product page.",
+  "cvss": "CVSS:3.1/AV:N/AC:L/PR:L/UI:R/S:C/C:L/I:L/A:N",
+  "remedy": "Create the element and set its text property.",
+  "proposer": "area-reviewer-1"
+}

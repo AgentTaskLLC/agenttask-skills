@@ -1,0 +1,29 @@
+{
+  "id": "F-2",
+  "title": "Product search builds SQL from the query text",
+  "claim": "The q parameter is placed inside the SQL text of the search query without binding.",
+  "family": "injection",
+  "cwe": "CWE-89",
+  "file": "app/catalog.py",
+  "line": 20,
+  "symbol": "search_products",
+  "evidence": [
+    {
+      "file": "app/catalog.py",
+      "line": 19,
+      "note": "q is read from the request"
+    },
+    {
+      "file": "app/db.py",
+      "line": 12,
+      "note": "the text goes to execute as it is"
+    }
+  ],
+  "attacker": "anonymous",
+  "route": "Send search text that ends the quoted pattern and continues the statement.",
+  "preconditions": [],
+  "impact": "Any table can be read, including users and reset codes.",
+  "cvss": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+  "remedy": "Pass the pattern in the params list.",
+  "proposer": "area-reviewer-1"
+}

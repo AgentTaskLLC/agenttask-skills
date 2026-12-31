@@ -1,0 +1,40 @@
+{
+  "finding": "F-1",
+  "claim_sha256": "a22e64851647504fbf172fa68f93b104f86799da572130bb230ced2e68de6561",
+  "reviewer": "challenger-1",
+  "method": "separate_reviewer",
+  "verdict": "upheld",
+  "checked": [
+    {
+      "file": "app/orders.py",
+      "line": 10,
+      "note": "any integer id from the address"
+    },
+    {
+      "file": "app/orders.py",
+      "line": 11,
+      "note": "only requires a signed-in user"
+    },
+    {
+      "file": "app/orders.py",
+      "line": 13,
+      "note": "filters by id only"
+    },
+    {
+      "file": "app/orders.py",
+      "line": 16,
+      "note": "returns address and total, no owner check"
+    },
+    {
+      "file": "app/orders.py",
+      "line": 22,
+      "note": "sibling invoice query does scope by user_id"
+    },
+    {
+      "file": "app/main.py",
+      "line": 18,
+      "note": "only global hook loads the user"
+    }
+  ],
+  "reason": "Any signed-in user can read any order, including its address, by changing the id. Neither the decorator, the before_request hook nor the database wrapper checks ownership."
+}

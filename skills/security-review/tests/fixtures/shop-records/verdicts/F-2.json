@@ -1,0 +1,30 @@
+{
+  "finding": "F-2",
+  "claim_sha256": "06a64216166a852fe2973d0323f9c2c4e36e034a3293668458e8ffd45c4075b3",
+  "reviewer": "challenger-1",
+  "method": "separate_reviewer",
+  "verdict": "upheld",
+  "checked": [
+    {
+      "file": "app/catalog.py",
+      "line": 17,
+      "note": "public route, no login"
+    },
+    {
+      "file": "app/catalog.py",
+      "line": 19,
+      "note": "raw q string"
+    },
+    {
+      "file": "app/catalog.py",
+      "line": 20,
+      "note": "f-string puts it in the SQL text"
+    },
+    {
+      "file": "app/db.py",
+      "line": 12,
+      "note": "executes the text with empty params"
+    }
+  ],
+  "reason": "The unauthenticated q value reaches sqlite3 execute as SQL text and a quote ends the literal. SQLite execute runs one statement only, but a UNION SELECT can still read other tables such as users."
+}

@@ -1,0 +1,25 @@
+{
+  "finding": "F-10",
+  "claim_sha256": "c022d3906a09920919c5757114bb79b7111265bb28087d2697e2c433ddd277f3",
+  "reviewer": "challenger-1",
+  "method": "separate_reviewer",
+  "verdict": "refuted",
+  "checked": [
+    {
+      "file": "app/accounts.py",
+      "line": 15,
+      "note": "helper takes avatar data; no caller in the repository"
+    },
+    {
+      "file": "app/accounts.py",
+      "line": 16,
+      "note": "MD5 used only to form a cache tag"
+    },
+    {
+      "file": "app/accounts.py",
+      "line": 7,
+      "note": "passwords use werkzeug hashing instead"
+    }
+  ],
+  "reason": "The digest is a cache tag, not a signature, password hash or access decision, and nothing in the repository calls the function. A collision would at most give a stale avatar, so the claimed attacker gain is not there."
+}

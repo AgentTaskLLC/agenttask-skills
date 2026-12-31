@@ -1,0 +1,25 @@
+{
+  "finding": "F-6",
+  "claim_sha256": "6acb3583ba075d2fdf247055e3a496e6e2cd60bf946d0f48551f4ff5391654db",
+  "reviewer": "challenger-1",
+  "method": "separate_reviewer",
+  "verdict": "upheld",
+  "checked": [
+    {
+      "file": "app/main.py",
+      "line": 15,
+      "note": "string literal assigned, no environment override"
+    },
+    {
+      "file": "app/session.py",
+      "line": 10,
+      "note": "user_id is trusted from the signed cookie"
+    },
+    {
+      "file": "deploy/Dockerfile",
+      "line": 7,
+      "note": "this same app object is served in deployment"
+    }
+  ],
+  "reason": "The signing key is fixed in source and nothing replaces it later, so anyone with the source can forge a session for any user id. The assignment is at module level rather than in a factory function, which does not change the result."
+}

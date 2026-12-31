@@ -1,0 +1,29 @@
+{
+  "id": "F-3",
+  "title": "Manual download can leave its folder",
+  "claim": "The name parameter is joined to the manuals folder and the file is sent without checking that the result is still inside the folder.",
+  "family": "file_handling",
+  "cwe": "CWE-22",
+  "file": "app/files.py",
+  "line": 18,
+  "symbol": "manual",
+  "evidence": [
+    {
+      "file": "app/files.py",
+      "line": 13,
+      "note": "no login on this route"
+    },
+    {
+      "file": "app/files.py",
+      "line": 25,
+      "note": "the export route resolves and checks the parent"
+    }
+  ],
+  "attacker": "anonymous",
+  "route": "Ask for a name that climbs out of the folder, or for an absolute path.",
+  "preconditions": [],
+  "impact": "Any file the service account can read, including the database.",
+  "cvss": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+  "remedy": "Resolve the path and require the manuals folder as a parent.",
+  "proposer": "area-reviewer-1"
+}

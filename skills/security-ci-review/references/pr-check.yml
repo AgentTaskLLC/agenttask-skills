@@ -1,0 +1,99 @@
+# TEMPLATE. Inactive: it is not in a workflow folder, and the job also needs the
+# repository variable SECURITY_REVIEW_ENABLED set to "true".
+# Before use: verify the pinned commits, replace every value marked REPLACE.
+name: Security review of the change
+"on":
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: security-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  review:
+    if: ${{ vars.SECURITY_REVIEW_ENABLED == 'true' && !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      WORK: ${{ github.workspace }}/run-records
+      TOOL: ${{ github.workspace }}/tool/security-ci-review
+    steps:
+      - name: Check out the change, with history for the merge base
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: change
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the trusted copy of the skill
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: REPLACE-OWNER/REPLACE-REPOSITORY
+          ref: "0000000000000000000000000000000000000000" # REPLACE with a full commit
+          path: tool
+          persist-credentials: false
+      - name: Open the run
+        id: open
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          python3 -IB "$TOOL/scripts/review.py" start --repo change --work "$WORK" \
+            --event pull_request --base "$BASE_SHA" --head "$HEAD_SHA" \
+            --effort quick --threshold high --public --max-lines 6000 > "$RUNNER_TEMP/open.json"
+          echo "run_id=$(python3 -Ic 'import json,sys; print(json.load(sys.stdin)["run_id"])' < "$RUNNER_TEMP/open.json")" >> "$GITHUB_OUTPUT"
+          python3 -IB "$TOOL/scripts/review.py" leads --work "$WORK"
+      - name: Review
+        id: review
+        shell: bash
+        timeout-minutes: 30
+        env:
+          MODEL_KEY: ${{ secrets.REPLACE_MODEL_KEY }}
+        run: |
+          # REPLACE with your assistant's non-interactive command. Allow it to read
+          # "change" and "$TOOL", to write "$WORK", and to run review.py. Nothing else.
+          # Instruction: "Follow $TOOL/SKILL.md from step 2. The run in $WORK is open.
+          # The checkout is ./change. The job runs report itself."
+          echo "No assistant command configured" >&2
+          exit 1
+      - name: Decide
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          RUN_ID: ${{ steps.open.outputs.run_id }}
+          REVIEW_OUTCOME: ${{ steps.review.outcome }}
+        run: |
+          if [ -L "$WORK" ]; then exit 2; fi
+          rm -rf "$WORK/report" # nothing older or written by the assistant may count
+          code=0
+          if [ -n "$RUN_ID" ]; then
+            extra=()
+            if [ "${REVIEW_OUTCOME-success}" != success ]; then
+              extra=(--stopped "Review step did not finish successfully.")
+            fi
+            python3 -IB "$TOOL/scripts/review.py" report --work "$WORK" --run-id "$RUN_ID" "${extra[@]}" || code=$?
+          else
+            python3 -IB "$TOOL/scripts/review.py" report --work "$WORK" --stopped "The run could not be opened. See the job log." || code=$?
+          fi
+          if [ -f "$WORK/report/summary.md" ]; then cat "$WORK/report/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          # A pass needs a successful command, a complete decision and the completion marker.
+          case "$code" in 0) want=pass ;; 1) want=block ;; *) exit 2 ;; esac
+          verified=0
+          result=$(python3 -IB "$TOOL/scripts/review.py" verify --work "$WORK" --run-id "$RUN_ID" --exit-code "$code") || verified=$?
+          # Only harmless or explained files: green, but the summary says that no code was reviewed.
+          # A run of which no line could be read ends with 2 and was refused above.
+          if [ "$code" = 0 ] && [ "$result" = nothing_in_scope ]; then want=nothing_in_scope; fi
+          if [ "$verified" != "$code" ] || [ "$result" != "$want" ]; then exit 2; fi
+          exit "$code"
+      # Upload report.sarif to a code-scanning view only when report/COMPLETE exists and does not begin with nothing_in_scope.
+      - name: Keep the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: security-review
+          path: ${{ github.workspace }}/run-records/report
+          if-no-files-found: warn
+          retention-days: 7
