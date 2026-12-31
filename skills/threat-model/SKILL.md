@@ -53,19 +53,19 @@ A model lists open weaknesses. If the repository is public, say so before saving
 | A diff, branch or pull request | "Check a change" below |
 | Findings from a review or scanner | "Check findings" below |
 
-The commands use `check_model.py` in this skill's `scripts` folder. It needs Python 3.9 or later, reads local files, prints to standard output and writes nothing. Exit 0 means nothing needs attention, 1 means the output lists something that does, 2 means the input is invalid. If Python is not available, do the same comparisons by reading and say the model was not machine-checked.
+The commands use `check_model.py` in this skill's `scripts` folder. It needs Python 3.9 or later, reads local files, and prints to standard output. It writes only the file you name with `--out` (`render`, `refresh`, `findings`). Exit 0 means nothing needs attention, 1 means the output lists something that does, 2 means the input is invalid: the problems are on standard error and an existing `--out` file is unchanged. Never save with a shell `>` onto an existing file, because the shell empties it before the script runs. If Python is not available, do the same comparisons by reading and say the model was not machine-checked.
 
 ## Create
 
 1. **Agree the scope.** Which services, which environments, what is outside. For a large repository, model one deployable service first, name its folders in `scope_paths` and show the rest as external components.
-2. **Find where to read.** Run `inventory --project PROJECT`. On a large project add `--kind entry_point` first, then the other kinds. It lists routes, outbound calls, data stores, checks and exposure settings. `possible_local_store` marks memory, local files and browser storage: classify each by hand. `counts` gives the total and what this call returned. These are text matches that show where to read, not findings, so also look for entry points it cannot know: queues, scheduled jobs, command lines, admin consoles, file drops.
+2. **Find where to read.** Run `inventory --project PROJECT`. On a large project add `--kind entry_point` first, then the other kinds. It lists routes, outbound calls, data stores, checks and exposure settings. `possible_local_store` marks memory, local files and browser storage: classify each by hand. `counts` gives the total and what this call returned. Test files are left out unless you add `--include-tests`; `check` leaves them out too and says how many under `test_files`. These are text matches that show where to read, not findings, so also look for entry points it cannot know: queues, scheduled jobs, command lines, admin consoles, file drops.
 3. **Read** the README and design docs, every entry point and what it calls, sign-in and permission code, data access, outside services, and the deployment files of each environment.
 4. **Interview the owner once.** Read [evidence.md](references/evidence.md) for the four questions, how to cite sources and how to record disagreements. If nobody can answer now, continue with `unknown` and list the questions in the reply. If the user asks for a practice run, invent the answers and mark them `practice`: the page then says it is a practice model.
 5. **Draw the system.** Start from [template.json](references/template.json) and follow [model.md](references/model.md) for every field. Fill in zones (who controls the place), actors, components, entry points, flows and assets. Any flow between two zones needs a trust boundary.
 6. **Find the threats.** Follow [method.md](references/method.md): ask the STRIDE questions that apply to each element at a boundary, then add business abuse and, where personal data is involved, privacy. Record a threat, or dismiss the question with a reason and a source. Write scenarios for this system, not textbook definitions.
 7. **Look for what already stops each threat** and cite the exact lines. Set the status with the rules below.
 8. **Check the draft** in a temporary `OUT` with `check --project PROJECT --model OUT/threat-model.json`. It also compares `sources_read` with the files that exist. Fix what it lists. A gap you cannot close belongs in the model as an open threat or an unknown, not hidden.
-9. **Report** with the template below and ask whether to save. After saving, print the page with `render --project PROJECT --model OUT/threat-model.json > OUT/THREAT-MODEL.md`. It ends with the check status, open design obligations and unresolved deployment conditions, then run `check` again with `--document OUT/THREAT-MODEL.md`.
+9. **Report** with the template below and ask whether to save. After saving, print the page with `render --project PROJECT --model OUT/threat-model.json --out OUT/THREAT-MODEL.md`. It ends with the check status, open design obligations and unresolved deployment conditions, then run `check` again with `--document OUT/THREAT-MODEL.md`.
 
 ## When is a threat mitigated?
 
@@ -98,7 +98,7 @@ The script refuses a status stronger than its evidence. It cannot tell whether a
 
 ## Check findings
 
-Use the `report.json` of the security-review skill as it is, a SARIF file, or the small JSON format in [change-review.md](references/change-review.md). Run `findings --project PROJECT --model OUT/threat-model.json --findings <file>` with one `--environment`. It links each finding to threats, points out findings that contradict a "mitigated" threat, shows where the model has no matching threat, and judges stated conditions as met, not met or not established. Only a current deployment line can show that a condition is not met.
+Use the findings of a separate code review or scanner: a SARIF file, or the small JSON format in [change-review.md](references/change-review.md), which also names one review report format that is read directly. Run `findings --project PROJECT --model OUT/threat-model.json --findings <file>` with one `--environment`. It links each finding to threats, points out findings that contradict a "mitigated" threat, shows where the model has no matching threat, and judges stated conditions as met, not met or not established. Only a current deployment line can show that a condition is not met.
 
 ## Worked example
 

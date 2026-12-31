@@ -1,6 +1,6 @@
 # Updating, reviewing a diff, checking findings
 
-`SCRIPT` below is `scripts/check_model.py` in this skill folder, `PROJECT` the root of the code and `OUT` the folder that holds the model files. They may be the same folder. The script writes nothing itself, so redirect output into `OUT` or a temporary folder. Add `--help` to any command for its options.
+`SCRIPT` below is `scripts/check_model.py` in this skill folder, `PROJECT` the root of the code and `OUT` the folder that holds the model files. They may be the same folder. The script writes only the file named with `--out`, which `render`, `refresh` and `findings` accept. It replaces an existing file only if the command succeeds. Do not redirect with `>` onto an existing file: the shell empties it first, even if the script then fails. Add `--help` to any command for its options.
 
 ## Is the model still true?
 
@@ -25,15 +25,17 @@ python3 -IB SCRIPT check --project PROJECT --model OUT/threat-model.json --docum
 | `conditions_without_targets` | An unsettled condition does not say what it concerns, while some threats are rated low | Add `targets` |
 | `content_changed_since_review` | `commit` holds a content digest and files in scope differ from it | Review what changed, then run `digest` and update `commit` and `reviewed_on` |
 | `no_owner` | A live threat without an owner | Ask who owns it |
-| `document` | `out_of_date`: the page differs from the model. `check_status_out_of_date`: the status at its end is no longer the result of the check | Print it again with `render --project` |
+| `document` | `out_of_date`: the page differs from the model. `check_status_out_of_date`: the status at its end is no longer the result of the check | Print it again with `render --project PROJECT --out OUT/THREAT-MODEL.md` |
 
 `validation` puts three things together: the check status, open design obligations (open or partial threats, planned controls, unanswered questions) and unresolved deployment conditions. `render --project PROJECT` prints the same three at the end of the page. Without `--project`, the page says that the check was not run. A status of `ok` does not mean that nothing is open: `status_note` says what is left. Quote it with the status.
 
 `summary.interview_answers` counts the answers people gave. `summary.source_occurrences` counts the places where a statement rests on an answer, so one answer can count many times. Both are split into confirmed, inherited and practice. Never report the second as a number of answers. A practice page shows both under its banner. `practice_model` is true as soon as one answer is a practice answer. `summary.evidence_checked` counts citations, distinct cited blocks and distinct physical lines. `summary.verification` separates controls with a test run on record from those with only a written test. `version` compares a content digest when `commit` holds one.
 
+`test_files` says how many test files were not scanned for routes and other signals. If a test folder holds code that is deployed, run `inventory --include-tests` and read it.
+
 `for_information` holds what may be fine: signals nothing cites, questions inside one zone, files that were not opened. Skim it for missing stores and outside calls.
 
-`refresh` prints the model with new line numbers for text that moved to exactly one other place. It exits 1 if other citations are still broken. Write its output to a temporary file, look at it, then replace the model. Never redirect it onto the file it reads.
+`refresh` prints the model with new line numbers for text that moved to exactly one other place. It exits 1 if other citations are still broken. Save it to a new file with `--out`, look at it, then replace the model. It refuses to write onto the model it reads.
 
 ## What does a diff change?
 
@@ -87,7 +89,7 @@ Rules:
 
 Only `id` and `title` are required. Other fields are ignored. SARIF 2.1.0 works too, without conditions.
 
-The `report.json` of the security-review skill can be used as it is. Its confirmed and suspected findings are compared. `notes` names those it withheld or set aside, and says when that review was incomplete, never started, or stopped before any area was reviewed. Its finding IDs start again in each run, so link a threat by the finding's `fingerprint`. A matching ID counts only when the weakness class matches as well.
+The findings can come from any separate code review. A `report.json` in the `agenttask-security-review/1` format can be used as it is. Its confirmed and suspected findings are compared. `notes` names those it withheld or set aside, and says when that review was incomplete, never started, or stopped before any area was reviewed. Its finding IDs start again in each run, so link a threat by the finding's `fingerprint`. A matching ID counts only when the weakness class matches as well.
 
 `preconditions` lists what must **all** hold for the finding to matter: condition IDs or plain sentences, taken from the finding itself. A sentence equal to a condition's `statement` uses that condition. Any other sentence is shown as not established until you add it to `conditions` with claims for each environment. An ID the model does not have is an error. If a finding can happen in two different ways, enter it twice.
 

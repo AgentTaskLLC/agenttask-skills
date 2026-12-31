@@ -1,7 +1,8 @@
 """Keep a threat model honest: compare threat-model.json with the code, a diff or a findings list.
 
-Reads local files and prints to standard output. It never writes a file, runs project code,
-runs git or opens a network connection.
+Reads local files and prints to standard output. Problems with the input go to standard error. It writes
+one file only if --out names it, and only after the command succeeded. It never runs project code, runs git
+or opens a network connection.
 """
 import argparse
 import datetime
@@ -1204,6 +1205,7 @@ def examine(root, doc, rows, today, max_age):
         "threats_without_working_mitigation": [t["id"] for t in by_rating(live)
                                                if supported_status(t, rows, places)[0] == "open"],
         "rests_on_assumption_only": assumed,
+        "test_files": {"not_scanned": found["test_files_not_scanned"], "note": TEST_NOTE % found["test_files_not_scanned"]},
         "for_information": {"uncited_signals": other, "entry_points_outside_scope": outside, "unanswered_inside_a_zone": optional,
                             "not_opened_secret_files": found["not_opened_secret_files"], "skipped": found["skipped"]},
         "validation": {"open_design_obligations": open_obligations(doc, rows),
@@ -1211,6 +1213,8 @@ def examine(root, doc, rows, today, max_age):
     }
 
 
+TEST_NOTE = ("%d test file(s) were not scanned for routes, stores, outside calls or other signals. Lines the model cites "
+             "in tests are still checked. Run inventory --include-tests to scan them.")
 STATUS_LINE = "- Check status: "
 
 
@@ -1258,9 +1262,9 @@ def command_check(args):
         unread = [s for s in report["for_information"]["skipped"] if s["why"] != "generated or third-party folder"]
         report["status_note"] = (
             "ok means that the model fits the code this script could read. It does not mean the system is safe: %d open or "
-            "partial threats, %d unresolved deployment conditions, %d places not read%s." % (
+            "partial threats, %d unresolved deployment conditions, %d places not read, %d test files not scanned%s." % (
                 len(report["open_threats"]), len(report["validation"]["unresolved_deployment_conditions"]),
-                len(unread) + len(report["for_information"]["not_opened_secret_files"]),
+                len(unread) + len(report["for_information"]["not_opened_secret_files"]), report["test_files"]["not_scanned"],
                 ", and some answers are invented" if report["practice_model"] else ""))
     report["validation"] = dict({"check_status": status, "needs_attention": list(attention)}, **report["validation"])
     return dict({"status": status, "attention": attention}, **report), int(bool(attention))
@@ -2138,10 +2142,40 @@ def repo_root(name):
     return root
 
 
+def refuse(problems):
+    """Never on standard output: it may be redirected onto a page or model that should survive."""
+    sys.stderr.write(json.dumps({"status": "invalid", "problems": problems}, indent=2) + "\n")
+    return 2
+
+
+def save(name, text, inputs):
+    """Write beside the target, then swap it in, so a failure never touches the file that is there."""
+    target = Path(name)
+    if target.is_symlink() or (target.exists() and not target.is_file()):
+        raise Invalid("--out must be a regular file, not a link or folder: " + name)
+    if any(i and i != "-" and os.path.exists(i) and target.exists() and os.path.samefile(i, name) for i in inputs):
+        raise Invalid("--out must not be a file this command reads: " + name)
+    draft = target.with_name(".%s.%d.tmp" % (target.name, os.getpid()))
+    try:
+        data = text.encode("utf-8")
+        with open(draft, "xb") as stream:
+            stream.write(data)
+        if target.exists():
+            os.chmod(draft, stat.S_IMODE(target.stat().st_mode))
+        os.replace(draft, target)
+    except FileExistsError:
+        raise Invalid("A temporary file is in the way: %s" % draft) from None
+    except (OSError, UnicodeEncodeError) as error:
+        if draft.exists():
+            draft.unlink()
+        raise Invalid("Cannot write %s: %s" % (name, getattr(error, "strerror", None) or error)) from None
+
+
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False,
-        epilog="Exit codes: 0 nothing needs attention, 1 something does (see the output), 2 invalid input or usage.")
+        epilog="Exit codes: 0 nothing needs attention, 1 something does (see the output), 2 invalid input or usage "
+               "(explained on standard error, nothing on standard output, and --out left untouched).")
     commands = parser.add_subparsers(dest="command", required=True)
 
     def add(name, function, text, model=True):
@@ -2150,6 +2184,10 @@ def main():
         if model:
             sub.add_argument("--model", required=True, help="path to threat-model.json; it may be outside the project")
         return sub
+
+    def can_save(sub):
+        sub.add_argument("--out", metavar="FILE", help="save the result here instead of printing it. An existing file is "
+                         "replaced only if the command succeeds (exit 0 or 1)")
 
     sub = add("inventory", command_inventory, "List places in a repository worth reading before modelling.", False)
     sub.add_argument("--project", "--repo", dest="repo", required=True, metavar="FOLDER", help="root of the project being modelled")
@@ -2169,15 +2207,18 @@ def main():
     sub = add("render", command_render, "Print the readable THREAT-MODEL.md.")
     sub.add_argument("--project", "--repo", dest="repo", metavar="FOLDER", help="also check the model and print the result at the end of the page")
     sub.add_argument("--on", help="date for that check, YYYY-MM-DD (default today)")
+    can_save(sub)
     sub = add("refresh", command_refresh, "Print the model with line numbers updated for cited text that only moved.")
     sub.add_argument("--project", "--repo", dest="repo", required=True, metavar="FOLDER", help="root of the project being modelled")
+    can_save(sub)
     sub = add("change", command_change, "Say what a unified diff adds to or invalidates in the model.")
     sub.add_argument("--diff", required=True, help="unified diff file, or - for standard input")
     sub = add("findings", command_findings, "Match findings to threats and judge their conditions in one environment.")
-    sub.add_argument("--findings", required=True, help="findings JSON, a security-review report.json, or SARIF 2.1.0")
+    sub.add_argument("--findings", required=True, help="findings JSON, SARIF 2.1.0, or a report.json in the agenttask-security-review/1 format")
     sub.add_argument("--project", "--repo", dest="repo", required=True, metavar="FOLDER", help="root of the project being modelled")
     sub.add_argument("--environment", required=True, help="one environment named in the model")
     sub.add_argument("--format", choices=("json", "markdown"), default="json", help="markdown prints the verdict sheet")
+    can_save(sub)
     sub = add("compare", command_compare, "Compare two versions of the model.")
     sub.add_argument("--previous", required=True, help="earlier threat-model.json")
     args = parser.parse_args()
@@ -2185,11 +2226,15 @@ def main():
         sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     try:
         result, code = args.run(args)
+        text = result if isinstance(result, str) else json.dumps(result, indent=2, ensure_ascii=False) + "\n"
+        if getattr(args, "out", None):
+            save(args.out, text, [getattr(args, name, None) for name in ("model", "findings")])
+            text = "Saved %s\n" % args.out
     except Invalid as error:
-        result, code = {"status": "invalid", "problems": error.problems}, 2
+        return refuse(error.problems)
     except RecursionError:
-        result, code = {"status": "invalid", "problems": ["The input is nested too deeply."]}, 2
-    sys.stdout.write(result if isinstance(result, str) else json.dumps(result, indent=2, ensure_ascii=False) + "\n")
+        return refuse(["The input is nested too deeply."])
+    sys.stdout.write(text)
     return code
 
 

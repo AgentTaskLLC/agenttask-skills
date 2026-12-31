@@ -31,6 +31,9 @@ class Base(unittest.TestCase):
         proc = subprocess.run([sys.executable, "-IB", str(SCRIPT), *map(str, args)], input=stdin,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
         self.assertNotIn(b"Traceback", proc.stderr, proc.stderr.decode()[-1500:])
+        if proc.returncode == 2:  # errors must never land in a page that standard output is redirected to
+            self.assertEqual(proc.stdout, b"")
+            return 2, proc.stderr.decode("utf-8")
         return proc.returncode, proc.stdout.decode("utf-8")
 
     def save(self, name="model.json", doc=None):
@@ -260,6 +263,58 @@ class Drift(Base):
         self.assertEqual(before, state())
 
 
+class Saving(Base):
+    def setUp(self):
+        super().setUp()
+        self.page = self.tmp / "THREAT-MODEL.md"
+
+    def leftovers(self):
+        return [p.name for p in self.tmp.iterdir() if p.name.endswith(".tmp")]
+
+    def test_a_failure_leaves_the_saved_page_alone(self):
+        self.page.write_text("the page from last month", encoding="utf-8")
+        broken = copy.deepcopy(MODEL)
+        del broken["threats"]
+        for model in (self.save("broken.json", broken), self.tmp / "missing.json"):
+            code, out = self.call("render", "--project", self.repo, "--model", model, "--out", self.page)
+            self.assertEqual((code, json.loads(out)["status"]), (2, "invalid"))
+            self.assertEqual(self.page.read_text(encoding="utf-8"), "the page from last month")
+        self.assertEqual(self.leftovers(), [])
+
+    def test_success_creates_and_replaces_the_page(self):
+        args = ("render", "--project", self.repo, "--model", self.save(), "--on", DAY)
+        printed = self.call(*args)[1]
+        for _ in range(2):
+            code, out = self.call(*args, "--out", self.page)
+            self.assertEqual((code, out), (0, "Saved %s\n" % self.page))
+            self.assertEqual(self.page.read_text(encoding="utf-8"), printed)
+            self.page.write_text("old", encoding="utf-8")
+        self.assertEqual(self.leftovers(), [])
+
+    def test_out_refuses_inputs_links_and_missing_folders(self):
+        model = self.save()
+        before = model.read_bytes()
+        link = self.tmp / "link.md"
+        link.symlink_to(model)
+        for target in (model, link, self.repo, self.tmp / "nowhere/x.md"):
+            self.assertEqual(self.call("refresh", "--project", self.repo, "--model", model, "--out", target)[0], 2, target)
+        self.assertEqual(model.read_bytes(), before)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_documented_saving_never_redirects(self):
+        text = "".join(p.read_text(encoding="utf-8") for p in [SKILL / "SKILL.md", *(SKILL / "references").glob("*.md")])
+        self.assertIn("--out OUT/THREAT-MODEL.md", text)
+        self.assertNotRegex(text, r"> ?OUT/")
+
+    def test_check_says_that_test_files_were_not_scanned(self):
+        code, out = self.check()
+        self.assertEqual((code, out["test_files"]["not_scanned"]), (0, 1))
+        self.assertIn("1 test file(s) were not scanned", out["test_files"]["note"])
+        self.assertIn("1 test files not scanned", out["status_note"])
+        self.edit("orders/db.py", "def ", "# moved\ndef ")
+        self.assertIn("test_files", self.check()[1])  # also when something else needs attention
+
+
 class Inventory(Base):
     def test_routes_in_common_frameworks(self):
         lines = {
@@ -460,8 +515,8 @@ class Findings(Base):
         self.assertIn("Verdict: **not met**", out)
 
 
-    # tests/fixtures/security-review-report.json was written by the security-review skill's own
-    # review.py (start, brief, check, report) over the orders-api fixture, not by hand.
+    # tests/fixtures/security-review-report.json was written by the review tool that defines the
+    # agenttask-security-review/1 format, run over the orders-api fixture, not by hand.
     REPORT = FIXTURES / "security-review-report.json"
 
     def test_security_review_report_is_accepted_as_it_is(self):
@@ -919,6 +974,16 @@ class Package(unittest.TestCase):
                 target = (path.parent / link).resolve()
                 self.assertIn(SKILL, target.parents, link)
                 self.assertTrue(target.is_file(), link)
+
+    def test_licence_travels_with_the_folder(self):
+        text = (SKILL / "LICENSE").read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("MIT License\n\nCopyright (c) 2026 AgentTask LLC\n"))
+        self.assertIn('THE SOFTWARE IS PROVIDED "AS IS"', text)
+
+    def test_documents_do_not_need_another_skill(self):
+        for path in [SKILL / "SKILL.md", *(SKILL / "references").glob("*.md")]:
+            text = path.read_text(encoding="utf-8").replace("agenttask-security-review/1", "")
+            self.assertNotIn("security-review", text, path.name)
 
     def test_no_stock_scanner_disclaimer(self):
         phrase = " ".join(("vulnerability", "scan"))

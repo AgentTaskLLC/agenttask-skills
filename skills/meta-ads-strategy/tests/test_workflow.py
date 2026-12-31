@@ -232,6 +232,39 @@ class Workflow(unittest.TestCase):
             checked = json.loads(self.command("check_plan.py", "--plan", self.path, "--format", "json"))
             self.assertEqual(checked["flags"], [])
 
+    def test_errors_never_reach_standard_output(self):
+        page = self.path.with_name("report.md")
+        review = "review_search.py" if GOOGLE else "review_meta.py"
+        for script, args in ((review, ("--csv", "missing.csv")), ("economics.py", ("--brief", "missing.json", "--channel", CHANNEL)),
+                             ("check_plan.py", ("--plan", "missing.json")), ("pace.py", ("--budget", "x"))):
+            with page.open("w", encoding="utf-8") as out:
+                run = subprocess.run([sys.executable, "-IB", str(HOME / "scripts" / script), *args], stdout=out,
+                                     stderr=subprocess.PIPE, text=True, timeout=30, cwd=self.path.parent)
+            self.assertEqual((run.returncode, page.read_text(encoding="utf-8")), (2, ""), script)
+            self.assertTrue(run.stderr.strip(), script)
+
+    def test_masking_does_what_the_guide_says_and_no_more(self):
+        code = "import sys; sys.path.insert(0, sys.argv[1]); import ads_common; print(ads_common.clean(sys.argv[2]))"
+
+        def clean(text):
+            return subprocess.run([sys.executable, "-IB", "-c", code, str(HOME / "scripts"), text],
+                                  capture_output=True, text=True, timeout=30, check=True).stdout.strip()
+        for number in ("0117 496 0000", "(0117) 496 0000", "+44 (0)117 496 0000", "(555) 010-4477", "+1 (555) 010-4477"):
+            shown = clean("cake " + number)
+            self.assertIn("[number removed]", shown)
+            self.assertNotRegex(shown, r"\d")
+        self.assertEqual(clean("cake sam@example.com"), "cake [email removed]")
+        for kept in ("Spring 2026-12-30 - 2027-01-05", "cake for Sam Example", "555-0142"):
+            self.assertEqual(clean(kept), kept)
+        entry = (HOME / "SKILL.md").read_text(encoding="utf-8")
+        for part in ("Reports repeat names from the export", "nine or more digits", "not to paste or share output"):
+            self.assertIn(part, entry)
+
+    def test_licence_travels_with_the_folder(self):
+        text = (HOME / "LICENSE").read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("MIT License\n\nCopyright (c) 2026 AgentTask LLC\n"))
+        self.assertIn('THE SOFTWARE IS PROVIDED "AS IS"', text)
+
     def test_reference_contracts(self):
         for path in REF.glob("*.json"):
             ref = json.loads(path.read_text(encoding="utf-8"))

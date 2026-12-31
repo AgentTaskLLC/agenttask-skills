@@ -57,10 +57,13 @@ Names can appear in suggested keywords and word patterns even with hidden labels
 | Decision | Meaning | Before acting |
 |---|---|---|
 | promote | A stated business target, at least 3 conversions within it and not yet a keyword | Read it. Does it describe something you want to sell more of? |
-| exclude | The wording points to job seekers, learners and so on, and nothing converted | Confirm with the user. Check that the wording is not something they offer |
+| exclude | Either a word the owner gave with `--exclude-word`, or wording from the seed lists on a search that also spent enough without a conversion (the evidence floor below) | Confirm with the user. Check that the wording is not something they offer |
+| check, "wording suggests …" | The wording points to job seekers, learners and so on. A list match means look at the search, not block it | Read it. Exclude only if the owner confirms that they never want it |
 | check | Real money without enough results, or unwanted wording that did convert | If it is irrelevant, exclude it. If relevant, fix the ad or page |
 | check, "reviews and comparisons" | Someone is comparing before buying. Never proposed as an exclusion | Is there an honest comparison or review page to send them to? If not, and the spend grows, stop paying for it |
 | leave | Working already, or too little data | Look again next month |
+
+**Evidence floor.** A match with [the seed lists](negative-themes.json) becomes a proposed exclusion only with a stated target, recorded conversions in the file, and a search that spent about three times the target cost with none (at most a 1 in 20 chance by luck). Below that it appears under "Look at searches whose wording suggests …", with low confidence, or medium if the group together passes the floor. High confidence needs a word the owner listed and spend above the floor.
 
 "Look at searches containing …" groups small searches that share a word. It finds waste that no single search shows. The word may describe something the business does offer: ask.
 

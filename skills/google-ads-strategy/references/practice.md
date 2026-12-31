@@ -37,7 +37,7 @@ In the separate day-ten pace check, 315 spent plus 15 pending leaves 570 for 20 
 
 The November export omits one broken row. Ask for a corrected file and reconcile the larger reported total before assuming complete coverage. The usable rows show GBP 1,440 for 49 orders. Against 31.50 the overall 29.39 looks affordable, but non-brand traffic costs 35.62. That gap is still uncertain.
 
-1. Check GBP 138.47 of lessons and recipes against the offer. High confidence in the mismatch if the shop confirms it never teaches. Exclude narrow wording only after checking conflicts.
+1. Check GBP 138.47 of lessons and recipes against the offer. The report only says to look at these. The mismatch is certain once the shop confirms it never teaches. Exclude narrow wording only after checking conflicts.
 2. Review GBP 136.65 of wedding queries and 104.92 of same-day searches. Both conflict with the simulated offer. Reopen them if products or lead times change.
 3. Test the two converting phrases as exact keywords. Seven orders combined suggest potential, with low confidence in each. Reverse if mature costs exceed target.
 

@@ -78,7 +78,7 @@ Go through these categories, in every language customers use. The word lists in 
 Rules that prevent costly mistakes:
 
 - For each negative write the reason and one valuable search that must still get through (`must_not_block`). It may not be empty. Pick the one most at risk: a search you sell to that shares a word or a neighbour with the negative. The checker tests it against that negative and against every other negative that could apply: shared, campaign and group. A search stopped on every route is a `fix`; one that still has another campaign or group to show in is a `check`.
-- Negatives do not stretch to plurals, misspellings or synonyms. List the forms you mean.
+- Which plurals, misspellings and close forms a negative covers has changed over time: check the current platform rules. Until you have, list the forms you mean.
 - `free` alone would block "gluten free cake" and "free delivery". Block the longer wording.
 - Exact blocks only that search. Phrase blocks anything containing those words in that order. Broad blocks anything containing all the words in any order.
 - Put a negative at group level if another group wants that search; in the shared list only if nobody ever does.

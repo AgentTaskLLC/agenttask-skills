@@ -46,6 +46,10 @@ SMALL_WORDS = set("a an and at best buy by cheap for from i in is me my near of 
                   "the to with your de la le el en der die das und et y".split())
 
 
+OWN_WORDS = "words you listed"
+FLOOR = "about three times the target cost without a conversion"  # what the 1 in 20 rule in Goal.judge comes to
+
+
 def contains(text, phrase):
     """Whole words, in order: how a phrase negative reads a search."""
     have, need = ads.words(text), ads.words(phrase)
@@ -54,13 +58,11 @@ def contains(text, phrase):
 
 def load_themes(language, extra):
     data = json.loads((Path(__file__).resolve().parents[1] / "references/negative-themes.json").read_text("utf-8"))
-    themes = {}
+    themes = {OWN_WORDS: list(extra)} if extra else {}  # first, so the owner's decision wins over a seed list
     for code in ([] if language == "none" else language.split(",")):
         require(code in data and isinstance(data[code], dict), f"No theme list for '{code}'. Use --exclude-word instead.")
         for name, entries in data[code].items():
             themes.setdefault(name, []).extend(entries)
-    if extra:
-        themes["words you listed"] = list(extra)
     return themes, ([] if language == "none" else data["not_when"]), data["look_only"]
 
 
@@ -86,8 +88,12 @@ def theme_hit(term, themes, unless, protect):
     return None
 
 
-def decide_terms(segments, goal, args):
-    """One decision per search term: promote, exclude, check, leave, or already handled."""
+def decide_terms(segments, goal, args, tracked):
+    """One decision per search term: promote, exclude, check, leave, or already handled.
+
+    A match with the seed lists means "look at this". It becomes a proposed exclusion only if the search itself also
+    spent enough without a conversion at a stated target, in a file that records conversions (`tracked`). A word the
+    owner listed is the owner's own decision, so it is proposed without that."""
     themes, unless, look_only = load_themes(args.language, args.exclude_word)
     for item in segments:
         states = {ads.norm(row.get("added", "")) for row in item["rows"]}
@@ -97,6 +103,8 @@ def decide_terms(segments, goal, args):
         if hit and hit[0] in look_only and count:
             hit = None  # comparing before buying is normal: judge it by its results
         item["theme"], item["theme_word"] = hit or (None, None)
+        item["enough_spend"] = bool(goal.stated and tracked and item["verdict"] == "waste")
+        item["wording_only"] = False
         if all(state.startswith("excluded") for state in states):
             item["decision"], item["why"] = "leave", "already excluded"
         elif any(state.startswith("excluded") for state in states):
@@ -109,8 +117,13 @@ def decide_terms(segments, goal, args):
         elif hit and hit[0] in look_only:
             item["decision"], item["why"] = "check", f"wording suggests {hit[0]}: a buyer comparing, or someone to answer on another page?"
             item["theme"] = None  # judged by its spend like any other search
+        elif hit and hit[0] == OWN_WORDS:
+            item["decision"], item["why"] = "exclude", f"contains a word you listed ('{ads.clean(hit[1])}'), no conversions"
+        elif hit and item["enough_spend"]:
+            item["decision"], item["why"] = "exclude", f"wording suggests {hit[0]}, and {item['reason']}"
         elif hit:
-            item["decision"], item["why"] = "exclude", f"wording suggests {hit[0]}, no conversions"
+            item["decision"], item["wording_only"] = "check", True
+            item["why"] = f"wording suggests {hit[0]}. Only a reason to look: not enough evidence to exclude it"
         elif item["verdict"] in ("waste", "loser") or item["low_value"]:
             item["decision"], item["why"] = "check", item["reason"]
         elif item["verdict"] == "unknown":
@@ -136,7 +149,7 @@ def word_waste(segments, goal, args):
         return []
     found = {}
     for item in segments:
-        if item["why"] == "already excluded" or item["decision"] == "exclude":
+        if item["why"] == "already excluded" or item["decision"] == "exclude" or item["wording_only"]:
             continue
         tokens = ads.words(item["rows"][0]["term"])
         pairs = [" ".join(tokens[i:i + 2]) for i in range(len(tokens) - 1)]
@@ -160,8 +173,31 @@ def word_waste(segments, goal, args):
     return kept
 
 
-def term_actions(segments, waste_words, total, goal, currency):
+def wording_actions(segments, total, goal, currency, tracked):
+    """Searches that only match a word list: something to read, never a proposed exclusion."""
     actions, groups = [], {}
+    for item in segments:
+        if item["wording_only"]:
+            groups.setdefault(item["theme"], []).append(item)
+    for theme, members in groups.items():
+        spend = sum((s["spend"] for s in members), ZERO)
+        words = ", ".join(sorted({s["theme_word"] for s in members}))
+        enough = goal.stated and tracked and goal.cpa and ads.chance_at_most(ZERO, spend / goal.cpa) <= ads.CHANCE
+        actions.append(ads.action(
+            spend, f"Look at searches whose wording suggests {theme}",
+            f"{len(members)} search(es), {money(spend, currency)}, no conversions. Matched words: {words}. Examples: "
+            f"{'; '.join(s['label'] for s in members[:3])}. " +
+            ("Together they spent enough to judge, but no single one did." if enough else
+             f"The wording is the only reason for this: the spend is below the evidence floor ({FLOOR})." if goal.stated and tracked else
+             "The wording is the only reason for this: without a target and recorded conversions, spend proves nothing."),
+            ads.freed(spend, total, currency) + " Only if you do not want these people.",
+            "Medium: wording, and joint spend without a conversion" if enough else "Low: wording only",
+            "you do sell to these people. Read each search before you exclude any"))
+    return actions
+
+
+def term_actions(segments, waste_words, total, goal, currency, tracked):
+    actions, groups = wording_actions(segments, total, goal, currency, tracked), {}
     live = [s for s in segments if s["why"] != "already excluded"]
     for item in segments:
         if item["decision"] == "exclude":
@@ -171,7 +207,7 @@ def term_actions(segments, waste_words, total, goal, currency):
         chosen = sorted({s["theme_word"] for s in members})
         clash = [word for word in chosen if any(s.get("conversions") and contains(s["rows"][0]["term"], word) for s in live)]
         safe = [word for word in chosen if word not in clash]
-        title = f"Exclude searches from {theme}" if theme != "words you listed" else "Exclude searches with words you listed"
+        title = f"Exclude searches from {theme}" if theme != OWN_WORDS else "Exclude searches with words you listed"
         proposal = ", ".join(f'"{word}"' for word in safe)
         if safe:
             title += f": add phrase negatives {proposal}"
@@ -180,10 +216,16 @@ def term_actions(segments, waste_words, total, goal, currency):
         if clash:
             evidence += " These words also appear in searches that converted, so block only the exact unwanted searches: " + \
                 ", ".join(clash) + "."
+        enough = all(s["enough_spend"] for s in members)
+        evidence += f" Each search spent enough to judge ({FLOOR})." if enough else \
+            " You listed the word. The spend alone would be too little to judge."
         actions.append(ads.action(spend, title, evidence, ads.freed(spend, total, currency),
-                                  "Medium: the wording is mixed" if clash else "High on wording, medium on amount", "you do sell to these people, or the blocked "
-                                  "wording also covers a search you want. Negatives do not cover plurals or "
-                                  "misspellings by themselves"))
+                                  "Medium: the wording is mixed" if clash else
+                                  "High: you listed the word, and the spend is enough to judge" if enough and theme == OWN_WORDS else
+                                  "Medium: wording and spend agree, but confirm that you do not sell this" if enough else
+                                  "Medium: you listed the word, the spend proves little",
+                                  "you do sell to these people, or the blocked wording also covers a search you want. "
+                                  "Check the current platform rules for which plurals, misspellings and close forms a negative covers"))
     for entry in waste_words[:5]:
         actions.append(ads.action(entry["spend"], f"Look at searches containing '{ads.clean(entry['word'])}'",
                                   f"{entry['terms']} different searches, {money(entry['spend'], currency)} together, no "
@@ -414,9 +456,10 @@ def review(path, args):
     ads.counting_problem(export, total)
     extra, body = {}, []
     if level == "term":
-        decide_terms(segments, goal, args)
-        waste = word_waste(segments, goal, args) if total.get("conversions") else []
-        found = term_actions(segments, waste, typical, goal, cur)
+        tracked = bool(total.get("conversions"))
+        decide_terms(segments, goal, args, tracked)
+        waste = word_waste(segments, goal, args) if tracked else []
+        found = term_actions(segments, waste, typical, goal, cur, tracked)
         body += ["### Decision per search, by spend", ""] + ads.table(
             ("Search", "Spend", "Clicks", "Conv.", "ROAS" if goal.roas else "CPA", "Decision", "Why"),
             [(s["label"], money(s["spend"], cur), plain(s["clicks"], 0), plain(s.get("conversions")),
@@ -456,7 +499,7 @@ def review(path, args):
     if base:
         body += brand_split(export.rows, total, cur, goal)
     if first and not total.get("conversions"):
-        found = [a for a in found if level == "term" and a["action"].startswith("Exclude")]
+        found = [a for a in found if level == "term" and a["action"].startswith(("Exclude", "Look at searches whose"))]
     found.sort(key=lambda a: -a["at_stake"])
     actions = ([first] if first else []) + found
     head = [f"## {export.name}: by {NAMES[level]}", "", ads.summary(total, segments, goal, cur, actions, base), "",

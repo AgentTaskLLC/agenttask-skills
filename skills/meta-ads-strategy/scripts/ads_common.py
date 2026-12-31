@@ -129,7 +129,7 @@ def clean(label, limit=80):
     """Make a label from a file safe to print: one line, table-safe, contact details masked."""
     label = "".join(c if unicodedata.category(c)[0] != "C" else " " for c in str(label))
     label = re.sub(r"[^\s@]+@[^\s@]+\.[^\s@]+", "[email removed]", label)
-    label = re.sub(r"\+?\d(?:[\s().-]?\d){8,}", "[number removed]", label)
+    label = re.sub(r"\+?\d(?:(?:[\s().-]|\)[\s.-]|[\s.-]\()?\d){8,}", "[number removed]", label)
     label = " ".join(label.split()).replace("|", "/").replace("`", "'")
     return label if len(label) <= limit else label[:limit - 3] + "..."
 
