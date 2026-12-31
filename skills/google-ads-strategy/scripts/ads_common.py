@@ -5,6 +5,8 @@ google-ads-strategy and meta-ads-strategy so that each skill works when copied a
 """
 import argparse
 import csv
+import difflib
+import functools
 import io
 import json
 import re
@@ -35,9 +37,9 @@ def run(main):
     try:
         sys.exit(main())
     except Invalid as error:
-        print("Cannot continue: " + str(error), file=sys.stderr)
+        print("Cannot continue: " + mask(str(error)), file=sys.stderr)
     except (OSError, UnicodeError, csv.Error, json.JSONDecodeError) as error:
-        print("Cannot read the input: " + str(error), file=sys.stderr)
+        print("Cannot read the input: " + mask(str(error)), file=sys.stderr)
     except (DecimalException, OverflowError, RecursionError, ValueError):
         print("Cannot continue: check for numbers or nested fields outside the supported range.", file=sys.stderr)
     sys.exit(2)
@@ -125,13 +127,92 @@ def times(value):
     return "n/a" if value is None else plain(value) + "x"
 
 
+EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
+BETWEEN = r"[\s()\[\]._/|\u00b7\u2022\u2010-\u2015\u2212-]{0,4}"  # what may stand between two digits of one number
+LONG_NUMBER = re.compile(rf"[(\[]?\+?\d(?:{BETWEEN}\d){{8,}}")
+DATE = re.compile(r"(?<!\d)(?:(?:19|20)\d\d([-/._])[01]?\d\1[0-3]?\d|[0-3]?\d([-/._])[0-3]?\d\2(?:19|20)\d\d|"
+                  r"(?:19|20)\d\d[01]\d[0-3]\d)(?!\d)")
+HIDDEN = re.compile(rf"\\?\[(?:number|email) removed #\d{{1,6}}\\?\]|{EMAIL.pattern}")  # a piece hidden before, or an email address
+FOR_MARKDOWN = False  # each script sets this once with output_for(), before it cleans any label
+
+
+def output_for(fmt):
+    """Labels are escaped for a Markdown report and stay as they are in JSON. Both are masked."""
+    global FOR_MARKDOWN
+    FOR_MARKDOWN = fmt == "markdown"
+
+
+NUMBERED = {"number": {}, "email": {}}  # what was removed, in the order it was first seen: the same text always gets the same number
+SHORTENED = {}
+
+
+def mask(text, by=None):
+    """Hide email addresses and any run of nine or more digits, however it is split. A run made only of dates stays.
+
+    Each hidden piece leaves a short number behind, so that two names that differ only there stay two names. `by` replaces all that."""
+    def tag(kind, found):
+        if by is not None:
+            return by
+        seen = NUMBERED[kind]
+        return f"[{kind} removed #{seen.setdefault(norm(found), len(seen) + 1)}]"
+
+    def hide(found):
+        return tag("number", found.group()) if re.search(r"\d", DATE.sub(" ", found.group())) else found.group()
+    out, at = "", 0
+    for found in HIDDEN.finditer(text):  # numbers are looked for between these only, so a counter never joins the digits beside it
+        kept = found.group() if "@" not in found.group() else tag("email", found.group())
+        out, at = out + LONG_NUMBER.sub(hide, text[at:found.start()]) + kept, found.end()
+    return out + LONG_NUMBER.sub(hide, text[at:])
+
+
+def shorten(label, limit):
+    """Cut a long label. A second label that looks the same after the cut gets a number."""
+    if len(label) <= limit:
+        return label
+    seen = SHORTENED.setdefault((label[:limit - 3], limit), {})
+    number = seen.setdefault(label, len(seen) + 1)
+    end = "..." + (f" #{number}" if number > 1 else "")
+    return re.sub(r"\[(?:number|email)[^\]]*$", "", label[:limit - len(end)]) + end
+
+
+def escape(text):
+    """Make text from a file harmless in Markdown: no links, images, HTML, emphasis, headings or lists."""
+    text = re.sub(r"([\\`*\[\]~])", r"\\\1", text)
+    text = re.sub(r"(?<![^\W_])_|_(?![^\W_])", r"\\_", text)  # Bristol_Broad needs no help, _this_ does
+    text = re.sub(r"&(?=#?\w+;)", "&amp;", text).replace("<", "&lt;")
+    text = re.sub(r"\b(https?|ftp|mailto|xmpp):", r"\1\\:", re.sub(r"\b(www)\.", r"\1\\.", text, flags=re.I), flags=re.I)
+    return re.sub(r"^(?:([#+=>-])|(\d+)([.)])(?=\s|$))", lambda m: "\\" + m[1] if m[1] else f"{m[2]}\\{m[3]}", text)
+
+
 def clean(label, limit=80):
-    """Make a label from a file safe to print: one line, table-safe, contact details masked."""
+    """Make a label from a file safe to print: one line, table-safe, contact details masked, Markdown escaped."""
     label = "".join(c if unicodedata.category(c)[0] != "C" else " " for c in str(label))
-    label = re.sub(r"[^\s@]+@[^\s@]+\.[^\s@]+", "[email removed]", label)
-    label = re.sub(r"\+?\d(?:(?:[\s().-]|\)[\s.-]|[\s.-]\()?\d){8,}", "[number removed]", label)
-    label = " ".join(label.split()).replace("|", "/").replace("`", "'")
-    return label if len(label) <= limit else label[:limit - 3] + "..."
+    label = " ".join(mask(label).split()).replace("|", "/").replace("`", "'")
+    label = shorten(label, limit)
+    return escape(label) if FOR_MARKDOWN else label
+
+
+def masked(value):
+    """The same masking for every text inside a result that is printed as JSON."""
+    if isinstance(value, dict):
+        return {key: masked(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [masked(item) for item in value]
+    return mask(value) if isinstance(value, str) else value
+
+
+def nearest(name, known):
+    """' Did you mean ...?' for a misspelt name, or nothing."""
+    close = difflib.get_close_matches(str(name).casefold(), list(known), 1, 0.6)
+    return f" Did you mean '{close[0]}'?" if close else ""
+
+
+REMARKS = ("notes",)  # allowed in every object of a brief or plan and never read
+
+
+def unknown_fields(holder, known):
+    """A misspelt field would be ignored in silence, and so would the limit it holds."""
+    return [(key, nearest(key, known)) for key in holder if key not in known and key not in REMARKS] if isinstance(holder, dict) else []
 
 
 def table(titles, rows):
@@ -254,14 +335,17 @@ def parse_map(pairs, aliases):
     mapping = {}
     for pair in pairs:
         field, sep, title = pair.partition("=")
-        require(sep and field in aliases and title.strip(), "--map needs FIELD=Column title. Fields: " +
-                ", ".join(aliases))
+        require(sep and field in aliases and title.strip(), "--map needs FIELD=Column title." +
+                (nearest(field, aliases) if sep and field not in aliases else "") + " Fields: " + ", ".join(aliases))
         mapping[field] = title.strip()
     return mapping
 
 
 TOTAL = re.compile(r"^(grand |sub)?(total|totals|totale|gesamt|summe|insgesamt)( ?[:\u2013-].*)?$|"
                    r"^total (account|campaigns?|search|ad groups?|keywords?|results?)$")
+# What an export itself writes after the word. Anything else may be the real name of a campaign.
+TOTAL_OF = re.compile(r"^(?:grand )?\w+\W*(?:(?:all|filtered|other|enabled) )?(?:account|campaigns?|search(?: terms| campaigns?)?|ad ?groups?|"
+                      r"ad ?sets?|ads?|keywords?|results?|assets?|display|shopping|video)?$")
 
 
 class Export:
@@ -270,6 +354,7 @@ class Export:
     def __init__(self, name, aliases, numeric, whole, needed, args, blank_zero=()):
         self.name = clean(Path(name).name)
         self.notes, self.problems, self.preamble, self.totals, self.total_rows = [], [], [], [], []
+        self.left_out, self.summary_lines, self.hide = [], [], getattr(args, "hide_labels", False)
         raw = read_bytes(name)
         encoding = "utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
         try:
@@ -309,16 +394,26 @@ class Export:
                 self.problems.append(f"line {line}: {len(row)} columns instead of {width}, left out")
                 continue
             item = {field: row[self.columns[field]].strip() for field in text_fields}
+            for text in item.values():
+                mask(text)  # numbers what will be hidden in the order of the file, whatever is printed first later
             item["line"] = line
             try:
                 for field in numeric:
                     item[field] = number(row[self.columns[field]], self.style, field in whole)
             except Invalid as error:
                 self.problems.append(f"line {line}: {error} in '{aliases[field][0]}', left out")
+                for other in numeric:  # a broken cost cell must not hide that the row converted
+                    try:
+                        item[other] = number(row[self.columns[other]], self.style, other in whole)
+                    except Invalid:
+                        item[other] = None
+                self.left_out.append(item)
                 continue
             labels = [norm(item[field]) for field in args.labels if field in self.columns]
-            if any(TOTAL.match(label) for label in labels) or (labels and TOTAL.match(norm(row[0]))):
-                self.keep_total(item)
+            named = next((text for text in [item[f] for f in args.labels if f in self.columns] + row[:1] * bool(labels)
+                          if TOTAL.match(norm(text))), None)
+            if named is not None:
+                self.keep_total(item, named)
                 continue
             if labels and labels[-1] in BLANKS:
                 item["unnamed"] = True
@@ -332,11 +427,13 @@ class Export:
             gaps = [aliases[f][0] for f in numeric if item[f] is None and f in needed + args.must]
             if gaps:
                 self.problems.append(f"line {line}: no value for {', '.join(gaps)}, left out")
+                self.left_out.append(item)
                 continue
             repeats += tuple(row) in seen
             seen.add(tuple(row))
             self.rows.append(item)
         self.unnamed()
+        self.explain_totals()
         if idle:
             self.notes.append(f"{idle} rows had no figures at all (no delivery) and were ignored.")
         if zeros:
@@ -377,12 +474,33 @@ class Export:
                     f"The file mixes currencies ({mark} and {stated or code}). Check the currency and value columns.")
         if not (stated or code or marks) and "spend" in self.columns:
             self.notes.append("The file does not name its currency. Amounts are in the account currency.")
-        return stated or code or (marks.pop() if marks else "")
+        found = stated or code or (marks.pop() if marks else "")
+        return found if re.fullmatch("[A-Z]{3}", found) else clean(found, 12)
 
-    def keep_total(self, item):
+    def keep_total(self, item, name=""):
+        self.summary_lines.append((item, name))
         if item.get("spend") is not None:
             self.totals.append(item["spend"])
             self.total_rows.append(item)
+
+    def explain_totals(self):
+        """Name every row that was read as a total. One that adds up to nothing may be a real campaign."""
+        if not self.summary_lines:
+            return
+
+        def shown(item, name):
+            return f"line {item['line']}" + ("" if self.hide else f" '{clean(name)}'" if name else " (no name)")
+        first = sorted(self.summary_lines, key=lambda entry: entry[0]["line"])
+        self.notes.append(f"{len(first)} row(s) were read as the export's own totals and are not counted as results: " +
+                          ", ".join(shown(*entry) for entry in first[:10]) + (f" and {len(first) - 10} more" if len(first) > 10 else "") + ".")
+        listed = sum(((row.get("spend") or ZERO) for row in self.rows), ZERO)
+        for item, name in first:
+            gap = (item.get("spend") or ZERO) - listed
+            close = abs(gap) <= max(Decimal("0.05"), listed / 1000)
+            alone = " " not in norm(name) and not norm(name).startswith("sub")  # a bare "Total" cannot be a part of the file
+            if name and not close and "spend" in self.columns and (gap < 0 and alone or not TOTAL_OF.match(norm(name))):
+                self.problems.append(f"{shown(item, name)} was read as a total, but it does not match the sum of the other rows. If it is a "
+                                     "real name, rename it in the export and run this again")
 
     def unnamed(self):
         """A row with no names is usually the export's own summary line. Prove it before dropping it."""
@@ -825,7 +943,7 @@ def basis(export, total, goal, period):
     return lines
 
 
-def totals_table(total, currency):
+def totals_table(total, currency, covers="Whole file"):
     rows = [("Spend", money(total["spend"], currency)), ("Impressions", plain(total.get("impressions"), 0)),
             ("Clicks", plain(total.get("clicks"), 0)), ("Click-through rate (CTR), clicks per impression", percent(total["ctr"], 2)),
             ("Cost per click (CPC)", money(total["cpc"], currency)),
@@ -833,11 +951,16 @@ def totals_table(total, currency):
             ("Conversions per click (CVR)", percent(total["cvr"], 2)),
             ("Cost per conversion (CPA)", money(total["cpa"], currency)),
             ("Revenue / spend (ROAS)", times(total["roas"]))]
-    return table(("Measure", "Whole file"), rows)
+    return table(("Measure", covers), rows)
+
+
+def branded(item):
+    """The label for a table. A row read as the owner's brand says so, because a short name can catch other searches too."""
+    return item["label"] + (" (brand)" if item.get("brand") else "")
 
 
 def segment_table(segments, currency, top):
-    rows = [(s["label"], money(s["spend"], currency), percent(s.get("share")), percent(s["ctr"], 2),
+    rows = [(branded(s), money(s["spend"], currency), percent(s.get("share")), percent(s["ctr"], 2),
              money(s["cpc"], currency), plain(s.get("conversions")), percent(s["cvr"], 2), money(s["cpa"], currency),
              plain(s["roas"]), s["reading"]) for s in segments[:top]]
     lines = table(("Segment", "Spend", "Share", "CTR (per impression)", "CPC", "Conv.", "CVR", "CPA", "ROAS", "Reading"), rows)
@@ -971,6 +1094,20 @@ def flag(where, kind, text, level="fix"):
     return {"where": clean(where, 120), "kind": kind, "level": level, "message": text}
 
 
+# Steps on the way to a sale or an enquiry. More of them is not more money.
+EARLY_STEP = re.compile(r"\badd(?:s|ed|ing)?(?: \w+){0,2}? ?to ?(?:the |your )?(?:shopping ?)?(?:cart|basket|bag|trolley|wish ?list|favou?rites)|\b(?:cart|basket) add(?:s|ed|itions?)?\b|"
+                        r"\b(?:begin|began|begun|start(?:ed|s)?|initiat\w*|proceed(?:ed)? to|reach(?:ed)?|view(?:ed)?) ?(?:the )?check ?outs?|\bcheck ?outs? (?:start|begin|began|begun|initiat|reach|view)\w*|"
+                        r"\badd(?:ed)? ?(?:payment|shipping)(?: ?info\w*)?|\b(?:view(?:ed)?|see|saw) ?(?:item|product|content|cart|basket|price|pricing|offer)s?\b|\b(?:item|product|content|cart|basket|pricing) views?\b|"
+                        r"\bform (?:start|open|view|begin)\w*|\b(?:start(?:ed)?|open(?:ed)?|begin|began) ?(?:the |a )?(?:\w+ )?form\b|\b(?:brochure|pdf|file|catalogue|catalog) downloads?\b|\bdownload(?:s|ed)?(?: \w+)? (?:brochure|pdf|file|catalogue|catalog)\b|"
+                        r"\bvideo (?:view|play|watch)\w*|\b(?:in den )?warenkorb\b|\bal carrito\b|\bau panier\b|"
+                        r"^(?:shopping ?)?(?:cart|basket|bag|wish ?list|check ?outs?|engagement|search|searches)$")
+
+
+def early_step(event):
+    """Is this named event only a step on the way, such as a filled basket? English names, and the basket in German, Spanish and French."""
+    return bool(EARLY_STEP.search(" ".join(re.sub(r"[^\w]|_", " ", norm(event)).split())))
+
+
 def items(holder, name):
     value = holder.get(name, []) if isinstance(holder, dict) else []
     require(isinstance(value, list) and all(isinstance(v, (dict, str)) for v in value), f"'{name}' must be a list.")
@@ -991,8 +1128,137 @@ def plan_money(value, where):
     return Decimal(value)
 
 
+def known_only(holder, known, where):
+    """For the brief: stop at a field nobody reads."""
+    wrong = unknown_fields(holder, known)
+    require(not wrong, f"{where}: " + "; ".join(f"'{clean(name)}' is not a field.{hint}" for name, hint in wrong) +
+            " Nothing would read it. Correct the name, or move a remark to 'notes'. See references/brief.md.")
+
+
+def field_flags(holder, known, where, flags):
+    for name, hint in unknown_fields(holder, known):
+        flags.append(flag(where, "unknown_field", f"'{clean(name)}' is not a field of this plan, so it would be ignored.{hint} "
+                                                  "Correct it, or move a remark to 'notes'"))
+
+
+APOSTROPHES = {ord(c): "'" for c in "\u2019\u2018\u201b\u02bc\u02bb\u02b9\u2032\u00b4\u0060\uff07\ua78c"}
+UNSEEN = {**{ord(c): "'" for c in "\u200c\u200d"}, **{ord(c): None for c in "\u00ad\u200b\u2060\ufeff\u200e\u200f"}}
+LETTERS = {ord(a): b for a, b in zip("\u00f8\u0142\u0111\u00f0\u00e6\u0153\u0131\u00fe", ("o", "l", "d", "d", "ae", "oe", "i", "th"))}
+GERMAN = {ord("\u00e4"): "ae", ord("\u00f6"): "oe", ord("\u00fc"): "ue"}
+ACCENTS = re.compile("[\u0300-\u036f\u0591-\u05c7\u064b-\u0652\u0670]")
+NO_SPACES = re.compile("[\u0e00-\u0eff\u0f00-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]")  # Thai, Lao, Tibetan, Burmese, Khmer, Japanese, Chinese
+
+
 def words(text):
-    return re.findall(r"[^\W_]+(?:['\u2019][^\W_]+)?", norm(text))
+    return re.findall(r"[^\W_]+(?:'[^\W_]+)?", norm(text.translate(APOSTROPHES)))
+
+
+def fold(text, german=False):
+    """The same letters whatever the case, accents, apostrophe sign or Unicode form. `german`: read \u00fc as ue instead of u."""
+    text = norm(text.translate(APOSTROPHES).translate(UNSEEN)).translate(GERMAN if german else {})
+    return unicodedata.normalize("NFC", ACCENTS.sub("", unicodedata.normalize("NFD", text))).translate(LETTERS)
+
+
+@functools.lru_cache(maxsize=200_000)
+def folded(text):
+    """Folded words. An apostrophe inside a word is dropped: joe's reads as joes."""
+    return tuple(word.replace("'", "") for word in re.findall(r"[^\W_]+(?:'+[^\W_]+)*", fold(text)))
+
+
+def plurals(word):
+    """Simple English-style plurals of one word."""
+    if len(word) < 3:
+        return {word}
+    return {word, word + "s", word + "es"} | ({word[:-1] + "ies"} if word.endswith("y") else set())
+
+
+def singulars(word):
+    """The words whose simple plural this is: sons, berries, boxes. Not glass."""
+    if word.endswith("ss"):
+        return set()
+    forms = {word[:-1]} if word.endswith("s") else set()
+    if re.search(r"(?:s|x|z|ch|sh|o)es$", word):
+        forms.add(word[:-2])
+    if word.endswith("ies"):
+        forms.add(word[:-3] + "y")
+    return {form for form in forms if len(form) > 2}
+
+
+def close_forms(word, other):
+    """Is one of the two words a simple plural of the other, or, from four letters on, the start of it?"""
+    return word != other and (other in plurals(word) or word in plurals(other) or len(word) > 3 and other.startswith(word) and len(other) < len(word) + 5)
+
+
+# Smith & Sons: the sign between two words, as people type it or leave it out.
+JOIN_SIGN = re.compile(r"\s*(?:[&+]|'n'|(?<=\s)(?:n'|'n)(?=\s))\s*")
+JOIN_IN_NAME = {"&", "and", "n", "und", "et"}
+JOIN_IN_SEARCH = {"and", "n", "und", "et", "y", "e"}
+
+
+def name_units(text):
+    """The words of a folded name, with "&" for whatever joins two of them."""
+    units = [unit for unit in JOIN_SIGN.sub(" & ", text).split() if unit == "&" or re.search(r"[^\W_]", unit)]
+    middle = range(1, len(units) - 1)
+    return [("&" if n in middle and unit in JOIN_IN_NAME else unit) for n, unit in enumerate(units) if unit != "&" or n in middle]
+
+
+def spellings(name):
+    """The name as given and, if it joins words with &, +, "and" or "n", with each of the others."""
+    units = name_units(fold(name))
+    return [name] + ([" ".join(sign if unit == "&" else unit for unit in units if unit != "&" or sign) for sign in ("and", "n", "")] if "&" in units else [])
+
+
+class Brand:
+    """Finds the owner's names in a search: any case, accent or apostrophe form, words joined or split, possessives, the simple
+    plural of the last word, and &, +, "and", "n" or nothing between two words. The simple singular of the last word counts only in a
+    name of two or more words: for one word alone it would turn ordinary searches into brand searches, such as "van hire" for Vans."""
+
+    def __init__(self, names):
+        self.keys, self.linked, self.blind = set(), set(), [name for name in names if NO_SPACES.search(name)]
+        for name in names:
+            require(folded(name), "Each --brand needs letters or digits.")
+            for text in {fold(name), fold(name, german=True)}:
+                units = name_units(text)
+                ways, core = [""], re.sub(r"[\W_]", "", "".join(units))
+                several = sum(len(re.findall(r"[^\W_]+(?:'[^\W_]+)*", unit)) for unit in units) > 1
+                for unit in units:
+                    if unit == "&":
+                        # Written as one word: smithandsons, hnm. A short name would make ordinary words that way: S & Y is not "sandy".
+                        ways = [way + sign for way in ways for sign in ("", "and", "n", "und", "et") if not sign or len(core) >= 6 or
+                                sign == "n" and not re.search("[aeiouy]", core)][:2048]
+                        continue
+                    whole = re.sub(r"[\W_]", "", unit)
+                    owner = re.fullmatch(r"(.*[^\W_])(?:'s|s')", unit)  # joe's is also searched as joe
+                    forms = {whole} | ({re.sub(r"[\W_]", "", owner.group(1))} if owner else set())
+                    if unit is units[-1]:
+                        forms = {near for form in forms for near in plurals(form) | (singulars(form) if several else set())}
+                    ways = [way + form for way in ways for form in sorted(forms)][:2048]
+                self.keys |= set(ways)
+                if "&" in units:
+                    self.linked |= set(ways)
+        self.longest = max(map(len, self.keys), default=0)
+        self.seen = {}
+
+    def named(self, text):
+        if text not in self.seen:
+            self.seen[text] = bool(self.keys) and any(self.has(re.findall(r"[^\W_]+", form)) for form in {fold(text), fold(text, german=True)})
+        return self.seen[text]
+
+    def has(self, parts):
+        return self.find(parts, self.keys) or bool(self.linked) and self.find(parts, self.linked, JOIN_IN_SEARCH)
+
+    def find(self, parts, keys, skip=()):
+        """Do some words in a row make one of the keys? A word in `skip` may be left out between two others."""
+        for start in range(len(parts)):
+            ways = {parts[start]}
+            for part in [None] + parts[start + 1:]:
+                if part is not None:
+                    ways = {way + part for way in ways if len(way) + len(part) <= self.longest} | (ways if part in skip else set())
+                if not ways:
+                    break
+                if ways & keys:
+                    return True
+        return False
 
 
 def text_width(text):
@@ -1068,7 +1334,7 @@ def report_flags(flags, limits, fmt, practice=False, extra=(), data=None):
     order = {"fix": 0, "check": 1}
     flags.sort(key=lambda f: order[f["level"]])
     fixes = sum(f["level"] == "fix" for f in flags)
-    note = f"Limits used: {limits['basis']} {limits['before_use']}"
+    note = "Limits used: " + clean(f"{limits['basis']} {limits['before_use']}", 1000)
     if "check the current platform documentation" not in note:
         note += " These settings are unverified. Please check the current platform documentation."
     if fmt == "json":

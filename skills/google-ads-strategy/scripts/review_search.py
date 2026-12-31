@@ -2,6 +2,7 @@
 Give one or more CSV files (search terms, keywords, ad groups, campaigns or assets). The script reads
 them, computes every figure from their rows and prints a prioritised action list. It changes nothing."""
 import argparse
+import bisect
 import json
 import re
 import sys
@@ -50,10 +51,16 @@ OWN_WORDS = "words you listed"
 FLOOR = "about three times the target cost without a conversion"  # what the 1 in 20 rule in Goal.judge comes to
 
 
-def contains(text, phrase):
-    """Whole words, in order: how a phrase negative reads a search."""
-    have, need = ads.words(text), ads.words(phrase)
-    return bool(need) and any(have[i:i + len(need)] == need for i in range(len(have) - len(need) + 1))
+def contains(text, phrase, same=None):
+    """Whole words, in order: how a phrase negative reads a search. `same` compares two words, if equal is too strict."""
+    have, need = ads.folded(text), ads.folded(phrase)
+    if not need or not same and need[0] not in have:
+        return False
+    return any(all(map(same, need, have[i:])) if same else have[i:i + len(need)] == need for i in range(len(have) - len(need) + 1))
+
+
+def alike(word, other):
+    return word == other or ads.close_forms(word, other)
 
 
 def load_themes(language, extra):
@@ -64,6 +71,102 @@ def load_themes(language, extra):
         for name, entries in data[code].items():
             themes.setdefault(name, []).extend(entries)
     return themes, ([] if language == "none" else data["not_when"]), data["look_only"]
+
+
+# ---------------------------------------------------------------- would a phrase block stop something you want?
+
+class Wanted:
+    """Every search and keyword of every report given, so that no block is proposed from one report alone."""
+
+    def __init__(self, loaded, args):
+        self.brand, self.hide, self.reports, found = args.brand, args.hide_labels, 0, {}
+        self.names = ads.Brand(args.brand)
+        self.spelled = {name: ads.spellings(name) for name in args.brand}
+        for level, export in loaded:
+            fields = [f for f in ("term", "keyword") if f in export.columns]
+            self.reports += bool(fields)
+            # Rows left out of the figures were still searched for. Their conversions may be unknown.
+            for row in export.rows + export.left_out if fields else []:
+                for field in fields:
+                    if ads.folded(row.get(field, "")):
+                        found.setdefault((export.name, field, ads.norm(row[field])), []).append(row)
+        self.entries = [{"file": name, "kind": NAMES[field], "text": rows[0][field], "lines": sorted({r["line"] for r in rows}),
+                         "brand": self.names.named(rows[0][field]),
+                         "conversions": sum((r.get("conversions") or ZERO for r in rows), ZERO),
+                         "unknown": any(r.get("conversions") is None for r in rows),
+                         "excluded": all(ads.norm(r.get("added", "")).startswith("excluded") for r in rows)}
+                        for (name, field, _), rows in found.items()]
+        # Which searches hold a word, and which hold two words in a row. Looking a phrase up must not mean reading every search again.
+        self.index = {}
+        for place, entry in enumerate(self.entries):
+            have = ads.folded(entry["text"])
+            for part in {*((word,) for word in have), *zip(have, have[1:])}:
+                self.index.setdefault(part, []).append(place)
+        self.vocabulary = sorted(part[0] for part in self.index if len(part) == 1)
+        self.cache, self.close = {}, {}
+
+    def caught(self, phrase):
+        need = ads.folded(phrase)
+        if len(need) < 3:
+            return [self.entries[n] for n in self.index.get(need, ())]
+        rarest = min((self.index.get(pair, ()) for pair in zip(need, need[1:])), key=len)
+        return [self.entries[n] for n in rarest if contains(self.entries[n]["text"], phrase)]
+
+    @staticmethod
+    def valued(entry):
+        return entry["brand"] or entry["conversions"] and not entry["excluded"]
+
+    def stops_wanted(self, phrase):
+        """The same question as conflicts(), answered at the first hit."""
+        return any(self.in_name(name, phrase) for name in self.brand) or any(self.valued(e) for e in self.caught(phrase))
+
+    def in_name(self, name, phrase, same=None):
+        return any(contains(text, phrase, same) for text in self.spelled[name])
+
+    def describe(self, e):
+        why = " and ".join(["brand"] * e["brand"] + [f"{plain(e['conversions'])} conversions"] * bool(e["conversions"]))
+        return {"what": f"the {e['kind']}" + ("" if self.hide else f" '{ads.clean(e['text'])}'") + f" ({why})", "file": e["file"], "lines": e["lines"]}
+
+    def brand_names(self, names):
+        return [{"what": "your brand name" if self.hide else f"your brand name '{ads.clean(name)}'", "file": None, "lines": []} for name in names]
+
+    def conflicts(self, phrase):
+        """Converting searches, brand searches and brand names that a phrase negative with these words would stop."""
+        if phrase not in self.cache:
+            self.cache[phrase] = self.brand_names(n for n in self.brand if self.in_name(n, phrase)) + \
+                [self.describe(e) for e in self.caught(phrase) if self.valued(e)]
+        return self.cache[phrase]
+
+    def near(self, phrase):
+        """Wanted searches with a plural or longer form of the words. Whether a block stops them too is for the platform's rules to say."""
+        if phrase not in self.close:
+            need, first = ads.folded(phrase), set()
+            for form in {need[0]} | ads.plurals(need[0]) | {need[0][:-1], need[0][:-2], need[0][:-3] + "y"} if need else ():
+                first.update(self.index.get((form,), ()) if alike(need[0], form) else ())
+            if need and len(need[0]) > 3:
+                for word in self.vocabulary[bisect.bisect_left(self.vocabulary, need[0]):]:
+                    if not word.startswith(need[0]):
+                        break
+                    first.update(self.index[word,])
+            self.close[phrase] = self.brand_names(n for n in self.brand if self.in_name(n, phrase, alike) and not self.in_name(n, phrase)) + \
+                [self.describe(e) for e in (self.entries[n] for n in sorted(first)) if self.valued(e) and
+                 contains(e["text"], phrase, alike) and not contains(e["text"], phrase)]
+        return self.close[phrase]
+
+    def told(self, conflicts, most=4):
+        parts = [c["what"] + (f" in {c['file']}, line {', '.join(map(str, c['lines'][:3]))}" if c["file"] else "") for c in conflicts[:most]]
+        return "; ".join(parts) + (f"; and {len(conflicts) - most} more" if len(conflicts) > most else "")
+
+    def tested(self, phrases):
+        """What the test covered, and what it could not see."""
+        text = f" Tested against all {len(self.entries)} searches and keywords in {self.reports} report(s): none that converted" + \
+            (" and none that is recognised as your brand." if self.brand else ". No --brand was given, so searches for your own name were not tested.")
+        blind = len({id(e) for p in phrases for e in self.caught(p) if e["unknown"]})
+        close = [c for p in phrases for c in self.near(p)]
+        if close:
+            text += (f" Not tested: close forms of the word in searches you want, such as {self.told(close, 3)}. Check the current platform "
+                     "rules for whether the block stops these too, before you add it.")
+        return text + (f" {blind} matching row group(s) have no conversion figures, so read them first." if blind else "")
 
 
 def label_maker(fields, hide):
@@ -88,12 +191,13 @@ def theme_hit(term, themes, unless, protect):
     return None
 
 
-def decide_terms(segments, goal, args, tracked):
+def decide_terms(segments, goal, args, tracked, wanted):
     """One decision per search term: promote, exclude, check, leave, or already handled.
 
     A match with the seed lists means "look at this". It becomes a proposed exclusion only if the search itself also
     spent enough without a conversion at a stated target, in a file that records conversions (`tracked`). A word the
-    owner listed is the owner's own decision, so it is proposed without that."""
+    owner listed is the owner's own decision, so it is proposed without that. Neither is proposed if the phrase would
+    also stop a converting search or a brand search in any report given (`wanted`)."""
     themes, unless, look_only = load_themes(args.language, args.exclude_word)
     for item in segments:
         states = {ads.norm(row.get("added", "")) for row in item["rows"]}
@@ -141,9 +245,13 @@ def decide_terms(segments, goal, args, tracked):
             item["decision"], item["why"] = "leave", f"unproven: {item['reason']}"
         else:
             item["decision"], item["why"] = "leave", "relevant or unclear, and too little data"
+        item["block_conflicts"] = wanted.conflicts(hit[1]) if item["decision"] == "exclude" else []
+        if item["block_conflicts"]:
+            item["decision"] = "check"
+            item["why"] += f". Not proposed as a block: '{ads.clean(hit[1])}' would also stop searches you want"
 
 
-def word_waste(segments, goal, args):
+def word_waste(segments, goal, args, wanted):
     """Words that keep appearing in searches with no conversions, even if each search is small."""
     if not goal.cpa:
         return []
@@ -151,29 +259,35 @@ def word_waste(segments, goal, args):
     for item in segments:
         if item["why"] == "already excluded" or item["decision"] == "exclude" or item["wording_only"]:
             continue
-        tokens = ads.words(item["rows"][0]["term"])
-        pairs = [" ".join(tokens[i:i + 2]) for i in range(len(tokens) - 1)]
+        # Cut at masked spots first: the pieces of a phone number are not words.
+        pieces = [ads.words(part) for part in ads.mask(item["rows"][0]["term"], "\n").split("\n")]
+        tokens = [token for piece in pieces for token in piece]
+        pairs = [" ".join(piece[i:i + 2]) for piece in pieces for i in range(len(piece) - 1)]
         for word in set(t for t in tokens if t not in SMALL_WORDS and len(t) > 1) | \
                 {p for p in pairs if not set(p.split()) <= SMALL_WORDS}:
             found.setdefault(word, []).append(item)
     out = []
     for word, group in found.items():
+        if len(group) < 2:
+            continue
         spend = sum((s["spend"] for s in group), ZERO)
-        if len(group) < 2 or any(s["conversions"] for s in group) or any(s["brand"] for s in group) or \
-                any(contains(p, word) for p in args.protect) or \
-                ads.chance_at_most(ZERO, spend / goal.cpa) > ads.CHANCE:
+        if any(s["conversions"] for s in group) or any(s["brand"] for s in group) or \
+                any(contains(p, word) for p in args.protect) or ads.chance_at_most(ZERO, spend / goal.cpa) > ads.CHANCE or \
+                wanted.stops_wanted(word):
             continue
         single = any(s["verdict"] == "waste" for s in group)
         out.append({"word": word, "note": "" if single else " Each one alone is too small to judge.", "terms": len(group), "spend": spend, "lines": {id(s) for s in group}})
     out.sort(key=lambda w: (-w["spend"], -len(w["word"].split()), w["word"]))
-    kept = []
+    kept, where = [], {}  # where: search -> the kept entries it is already in
     for entry in out:  # skip a pair or word that describes the same searches again
-        if not any(entry["lines"] <= other["lines"] for other in kept):
+        if not set.intersection(*(where.get(line, set()) for line in entry["lines"])):
+            for line in entry["lines"]:
+                where.setdefault(line, set()).add(len(kept))
             kept.append(entry)
     return kept
 
 
-def wording_actions(segments, total, goal, currency, tracked):
+def wording_actions(segments, total, goal, currency, tracked, wanted):
     """Searches that only match a word list: something to read, never a proposed exclusion."""
     actions, groups = [], {}
     for item in segments:
@@ -181,7 +295,11 @@ def wording_actions(segments, total, goal, currency, tracked):
             groups.setdefault(item["theme"], []).append(item)
     for theme, members in groups.items():
         spend = sum((s["spend"] for s in members), ZERO)
-        words = ", ".join(sorted({s["theme_word"] for s in members}))
+        chosen = sorted({s["theme_word"] for s in members})
+        words, warning = ", ".join(map(ads.clean, chosen)), ""
+        for word in chosen:
+            if wanted.conflicts(word):
+                warning += f" Never block '{ads.clean(word)}' as a phrase: it would also stop {wanted.told(wanted.conflicts(word))}."
         enough = goal.stated and tracked and goal.cpa and ads.chance_at_most(ZERO, spend / goal.cpa) <= ads.CHANCE
         actions.append(ads.action(
             spend, f"Look at searches whose wording suggests {theme}",
@@ -189,38 +307,51 @@ def wording_actions(segments, total, goal, currency, tracked):
             f"{'; '.join(s['label'] for s in members[:3])}. " +
             ("Together they spent enough to judge, but no single one did." if enough else
              f"The wording is the only reason for this: the spend is below the evidence floor ({FLOOR})." if goal.stated and tracked else
-             "The wording is the only reason for this: without a target and recorded conversions, spend proves nothing."),
+             "The wording is the only reason for this: without a target and recorded conversions, spend proves nothing.") + warning,
             ads.freed(spend, total, currency) + " Only if you do not want these people.",
             "Medium: wording, and joint spend without a conversion" if enough else "Low: wording only",
             "you do sell to these people. Read each search before you exclude any"))
     return actions
 
 
-def term_actions(segments, waste_words, total, goal, currency, tracked):
-    actions, groups = wording_actions(segments, total, goal, currency, tracked), {}
-    live = [s for s in segments if s["why"] != "already excluded"]
+def refused_blocks(segments, currency, wanted):
+    """Words that met the bar for a block, but would take wanted searches with them."""
+    groups, actions = {}, []
+    for item in segments:
+        if item["block_conflicts"]:
+            groups.setdefault(item["theme_word"], []).append(item)
+    for word, members in groups.items():
+        spend = sum((s["spend"] for s in members), ZERO)
+        actions.append(ads.action(
+            spend, f"Do not block '{ads.clean(word)}' as a phrase: it would also stop searches you want",
+            f"{len(members)} search(es) with it cost {money(spend, currency)} without a conversion: "
+            f"{'; '.join(s['label'] for s in members[:3])}. The same phrase appears in {wanted.told(members[0]['block_conflicts'])}.",
+            "Keeps the wanted searches. To stop the others, choose a longer wording that appears in none of these, and test it with "
+            "--exclude-word.", "High: the conflict is in the reports or the brand names you gave",
+            "you no longer want the searches named here"))
+    return actions
+
+
+def term_actions(segments, waste_words, total, goal, currency, tracked, wanted):
+    actions, groups = wording_actions(segments, total, goal, currency, tracked, wanted) + refused_blocks(segments, currency, wanted), {}
+    live = [s for s in segments if s["why"] != "already excluded" and not s["block_conflicts"]]
     for item in segments:
         if item["decision"] == "exclude":
             groups.setdefault(item["theme"], []).append(item)
     for theme, members in groups.items():
         spend = sum((s["spend"] for s in members), ZERO)
         chosen = sorted({s["theme_word"] for s in members})
-        clash = [word for word in chosen if any(s.get("conversions") and contains(s["rows"][0]["term"], word) for s in live)]
-        safe = [word for word in chosen if word not in clash]
         title = f"Exclude searches from {theme}" if theme != OWN_WORDS else "Exclude searches with words you listed"
-        proposal = ", ".join(f'"{word}"' for word in safe)
-        if safe:
-            title += f": add phrase negatives {proposal}"
+        title += f": add phrase negative{'s' if len(chosen) > 1 else ''} " + ", ".join(f'"{ads.clean(word)}"' for word in chosen)
+        if any(wanted.near(word) for word in chosen):
+            title += ", after checking the close forms named below"
         examples = "; ".join(s["label"] for s in members[:3])
         evidence = f"{len(members)} search(es), {money(spend, currency)}, no conversions. Examples: {examples}."
-        if clash:
-            evidence += " These words also appear in searches that converted, so block only the exact unwanted searches: " + \
-                ", ".join(clash) + "."
+        evidence += wanted.tested(chosen)
         enough = all(s["enough_spend"] for s in members)
         evidence += f" Each search spent enough to judge ({FLOOR})." if enough else \
             " You listed the word. The spend alone would be too little to judge."
         actions.append(ads.action(spend, title, evidence, ads.freed(spend, total, currency),
-                                  "Medium: the wording is mixed" if clash else
                                   "High: you listed the word, and the spend is enough to judge" if enough and theme == OWN_WORDS else
                                   "Medium: wording and spend agree, but confirm that you do not sell this" if enough else
                                   "Medium: you listed the word, the spend proves little",
@@ -412,18 +543,23 @@ def peek(path, args):
     return best
 
 
-def review(path, args):
+def load(path, args):
+    """Read one report. All of them are read before any is reviewed, so that each block is tested against every one."""
     level = level_of(peek(path, args), args.by)
     options = argparse.Namespace(**vars(args))
     if level == "asset":
         options.labels, options.must = ("asset",), ()
-        export = ads.Export(path, ALIASES, ("impressions",), ("impressions",), ("asset", "rating"), options)
+        return level, ads.Export(path, ALIASES, ("impressions",), ("impressions",), ("asset", "rating"), options)
+    options.labels = (level,)
+    options.must = ("conversions",)
+    return level, ads.Export(path, ALIASES, NUMERIC, ("impressions", "clicks"), ("spend", "impressions", "clicks"), options)
+
+
+def review(level, export, args, wanted):
+    if level == "asset":
         data, body, actions = review_assets(export, args)
         heading = [f"## {export.name}: asset ratings", ""] + [f"- **Check:** {p}." for p in export.problems] + [""]
         return {**data, "file": export.name, "problems": export.problems, "actions": actions}, heading + body, actions
-    options.labels = (level,)
-    options.must = ("conversions",)
-    export = ads.Export(path, ALIASES, NUMERIC, ("impressions", "clicks"), ("spend", "impressions", "clicks"), options)
     if "value" in export.columns:
         for row in export.rows:
             if row["value"] is None:
@@ -434,7 +570,7 @@ def review(path, args):
     export.single("account", "accounts")
     fields = [f for f in PARENTS[level] if f in export.columns]
     for row in export.rows:
-        row["brand"] = any(contains(row[field], name) for field in fields for name in args.brand)
+        row["brand"] = any(wanted.names.named(row[field]) for field in fields)
     total = ads.measure(export.rows)
     others = [row for row in export.rows if not row["brand"]]
     base = ads.measure(others) if others and len(others) < len(export.rows) else None
@@ -444,6 +580,9 @@ def review(path, args):
         export.problems.append("no Conversions column, so cost per conversion, waste and winners cannot be worked out")
     if "value" not in export.columns:
         export.notes.append("No conversion value column, so return on ad spend is not shown.")
+    if wanted.names.blind:
+        export.problems.append(f"{len(wanted.names.blind)} --brand name(s) are in a script written without spaces. They are found only where they stand "
+                               "alone, not joined to another word, so read the searches yourself before you block anything")
     if not args.brand:
         export.notes.append("No --brand was given. Searches for your own name may flatter the averages below.")
     goal, cur = ads.Goal(args, typical, export.currency, "brand searches" if base else ""), export.currency
@@ -457,12 +596,14 @@ def review(path, args):
     extra, body = {}, []
     if level == "term":
         tracked = bool(total.get("conversions"))
-        decide_terms(segments, goal, args, tracked)
-        waste = word_waste(segments, goal, args) if tracked else []
-        found = term_actions(segments, waste, typical, goal, cur, tracked)
+        decide_terms(segments, goal, args, tracked, wanted)
+        waste = word_waste(segments, goal, args, wanted) if tracked else []
+        found = term_actions(segments, waste, typical, goal, cur, tracked, wanted)
+        for item in segments:
+            item["theme_word"] = item["theme_word"] and ads.clean(item["theme_word"])
         body += ["### Decision per search, by spend", ""] + ads.table(
             ("Search", "Spend", "Clicks", "Conv.", "ROAS" if goal.roas else "CPA", "Decision", "Why"),
-            [(s["label"], money(s["spend"], cur), plain(s["clicks"], 0), plain(s.get("conversions")),
+            [(ads.branded(s), money(s["spend"], cur), plain(s["clicks"], 0), plain(s.get("conversions")),
               times(s["roas"]) if goal.roas else money(s["cpa"], cur), s["decision"], s["why"]) for s in segments[:args.top]])
         if len(segments) > args.top:
             body.append(f"\n{len(segments) - args.top} more searches are in the JSON output.")
@@ -496,10 +637,10 @@ def review(path, args):
                 body += ["", "### Keyword diagnostics", ""]
                 body += ads.table(("Keyword", "Quality score", "Expected CTR", "Relevance", "Page"),
                                   [(s["label"], *s["quality"].values()) for s in segments[:args.top]])
-    if base:
-        body += brand_split(export.rows, total, cur, goal)
+    if args.brand:
+        body += brand_split(export.rows, total, cur, goal, segments)
     if first and not total.get("conversions"):
-        found = [a for a in found if level == "term" and a["action"].startswith(("Exclude", "Look at searches whose"))]
+        found = [a for a in found if level == "term" and a["action"].startswith(("Exclude", "Do not block", "Look at searches whose"))]
     found.sort(key=lambda a: -a["at_stake"])
     actions = ([first] if first else []) + found
     head = [f"## {export.name}: by {NAMES[level]}", "", ads.summary(total, segments, goal, cur, actions, base), "",
@@ -512,15 +653,18 @@ def review(path, args):
     return data, head + body, actions
 
 
-def brand_split(rows_in, total, currency, goal):
-    rows = []
+def brand_split(rows_in, total, currency, goal, segments):
+    rows, own = [], [s for s in segments if any(row["brand"] for row in s["rows"])]
+    if not own:
+        return ["", "### Brand searches apart", "", "Nothing in this report was read as your brand."]
     for name, wanted in (("Your brand", True), ("Everything else", False)):
         members = [row for row in rows_in if row["brand"] is wanted]
         if members:
             item = ads.measure(members, total["spend"])
             rows.append((name, money(item["spend"], currency), plain(item.get("conversions")), times(item["roas"]) if goal.roas else money(item["cpa"], currency)))
-    return ["", "### Brand searches apart", "", "People who search your name already know you. Judge the rest without them.",
-            ""] + ads.table(("Searches", "Spend", "Conv.", "ROAS" if goal.roas else "CPA"), rows)
+    return ["", "### Brand searches apart", "", "People who search your name already know you. Judge the rest without them.", "",
+            f"Read as your brand, by spend: {'; '.join(s['label'] for s in own[:10])}" + (f"; and {len(own) - 10} more, marked in the JSON output" if len(own) > 10 else "") +
+            ". Read this list: a short or everyday name also catches searches that do not mean you.", ""] + ads.table(("Searches", "Spend", "Conv.", "ROAS" if goal.roas else "CPA"), rows)
 
 
 def main():
@@ -529,7 +673,9 @@ def main():
                                             "the conclusions, 2 a file cannot be used.")
     parser.add_argument("--csv", action="append", required=True, help="Export to review. Repeat for more reports")
     parser.add_argument("--by", choices=LEVELS, help="Level to review. Default: the most detailed in the file")
-    parser.add_argument("--brand", action="append", default=[], help="Your brand name as people type it. Repeatable")
+    parser.add_argument("--brand", action="append", default=[], help="Your brand name. Case, accents, apostrophes, spaces, the simple "
+                        "plural of its last word, and & + and n between two words are taken care of. The simple singular of its last word is too, but "
+                        "only in a name of two or more words. Give misspellings and short forms as well. Repeatable")
     parser.add_argument("--protect", action="append", default=[], help="Wording you do sell and never want blocked. Repeatable")
     parser.add_argument("--exclude-word", action="append", default=[], help="Extra unwanted word, any language. Repeatable")
     parser.add_argument("--language", default="en", help="Theme lists: en, es, de, fr, several as en,es, or none for only your own words")
@@ -538,8 +684,11 @@ def main():
     ads.export_options(parser, ALIASES)
     args = parser.parse_args()
     results, blocks, actions = [], [], []
-    for path in args.csv:
-        data, text, found = review(path, args)
+    ads.output_for(args.format)
+    loaded = [load(path, args) for path in args.csv]
+    wanted = Wanted(loaded, args)
+    for level, export in loaded:
+        data, text, found = review(level, export, args, wanted)
         results.append(data)
         blocks += text + [""]
         actions += [{**a, "file": data["file"]} for a in found]

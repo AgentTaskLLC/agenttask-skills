@@ -7,18 +7,30 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ads_common import (ZERO, clean, copy_flags, flag, items, money, norm, objects, plan_money, practice_mode, read_json,  # noqa: E402
-                        read_limits, read_proof, report_flags, require, run, text_width, wants, words)
+from ads_common import (ZERO, clean, copy_flags, early_step, field_flags, flag, folded, items, money, norm, objects, output_for, plan_money,  # noqa: E402
+                        practice_mode, read_json, read_limits, read_proof, report_flags, require, run, text_width, wants, words)
 
 LIMITS = Path(__file__).resolve().parents[1] / "references/ad-limits.json"
 MATCHES = ("exact", "phrase", "broad")
 BIDDING = ("maximise_clicks", "maximise_conversions", "target_cpa", "maximise_value", "target_roas", "manual_cpc")
 INTENTS = ("buy", "compare", "brand", "learn", "support")
+KNOWN = {
+    "plan": ("when_to_read", "version", "mode", "channel", "currency", "total_budget", "proof", "shared_negatives", "campaigns",
+             "recommendations"),
+    "campaign": ("name", "purpose", "locations", "language", "budget", "conversions_last_30_days", "tracking_tested",
+                 "primary_conversion", "observe_only", "values_tested", "reason", "assumption", "bidding", "negatives", "sitelinks",
+                 "callouts", "structured_snippets", "ad_groups"),
+    "bidding": ("approach", "reason", "assumption", "change_when", "target_cpa", "target_roas", "max_cpc"),
+    "ad_group": ("name", "theme", "landing_page", "reason", "assumption", "keywords", "negatives", "ads"),
+    "keyword": ("text", "match", "intent", "source"), "ad": ("headlines", "descriptions", "paths"),
+    "negative": ("text", "match", "reason", "must_not_block"), "sitelink": ("text", "landing_page", "descriptions"),
+    "snippet": ("header", "values"), "recommendation": ("what", "reason", "assumption", "wrong_if"), "proof": ("claim", "proof"),
+}
 
 
 def blocks(negative, match, keyword):
     """Would this negative stop a search typed exactly like this keyword?"""
-    have, need = words(keyword), words(negative)
+    have, need = list(folded(keyword)), list(folded(negative))
     if not need:
         return False
     if match == "exact":
@@ -60,6 +72,7 @@ def check_text(values, name, limit, where, flags):
 
 
 def check_ad(ad, group, where, limits, proof, flags):
+    field_flags(ad, KNOWN["ad"], where, flags)
     headlines, descriptions = items(ad, "headlines"), items(ad, "descriptions")
     check_text(headlines, "headline", limits["headline"], where, flags)
     check_text(descriptions, "description", limits["description"], where, flags)
@@ -79,6 +92,7 @@ def check_negatives(holder, where, keywords, flags):
         require(isinstance(text, str) and words(text) and match in MATCHES, f"{where}: each negative needs text and match "
                 f"({', '.join(MATCHES)}).")
         wants(entry, ("reason",), f"{where} > negative '{text}'", flags)
+        field_flags(entry, KNOWN["negative"], f"{where} > negative '{text}'", flags)
         for own_where, own in keywords:
             if blocks(text, match, own):
                 flags.append(flag(own_where, "blocked", f"keyword '{clean(own)}' would be blocked by the {match} "
@@ -128,6 +142,7 @@ def check_protected(plan, campaigns, flags):
 
 def check_group(group, where, limits, proof, seen, flags):
     wants(group, ("theme", "landing_page", "reason", "assumption"), where, flags)
+    field_flags(group, KNOWN["ad_group"], where, flags)
     keywords = objects(group, "keywords")
     if not keywords:
         flags.append(flag(where, "empty", "no keywords"))
@@ -139,6 +154,7 @@ def check_group(group, where, limits, proof, seen, flags):
         require(isinstance(text, str) and text.strip() and match in MATCHES,
                 f"{where}: each keyword needs text and match ({', '.join(MATCHES)}).")
         require(intent in INTENTS, f"{where}: keyword '{clean(text)}' needs intent: {', '.join(INTENTS)}.")
+        field_flags(entry, KNOWN["keyword"], f"{where} > keyword '{text}'", flags)
         if text_width(text) > limits["keyword"]["max"] or len(text.split()) > limits["keyword"]["max_words"]:
             flags.append(flag(where, "too_long", f"keyword '{clean(text)}' exceeds the draft limit"))
         if intent in ("learn", "support"):
@@ -148,7 +164,7 @@ def check_group(group, where, limits, proof, seen, flags):
                                                   f"'{clean(group['theme'])}'; does it need its own group?", "check"))
         key = (norm(text), match)
         if key in seen:
-            flags.append(flag(where, "repeated", f"{match} keyword '{clean(text)}' is also in {seen[key]}"))
+            flags.append(flag(where, "repeated", f"{match} keyword '{clean(text)}' is also in {clean(seen[key], 120)}"))
         seen.setdefault(key, where)
     ads = objects(group, "ads")
     if not ads:
@@ -162,6 +178,7 @@ def check_assets(campaign, where, limits, proof, flags):
     check_text([link.get("text", "") for link in links], "sitelink text", {**limits["sitelink_text"]}, where, flags)
     for link in links:
         wants(link, ("landing_page",), f"{where} > sitelink '{link.get('text')}'", flags)
+        field_flags(link, KNOWN["sitelink"], f"{where} > sitelink '{link.get('text')}'", flags)
         descriptions = items(link, "descriptions")
         check_text(descriptions, "sitelink description", limits["sitelink_description"], where, flags)
         for text in [link.get("text", "")] + descriptions:
@@ -175,6 +192,7 @@ def check_assets(campaign, where, limits, proof, flags):
         flags += copy_flags(text, where, proof)
     for snippet in objects(campaign, "structured_snippets"):
         wants(snippet, ("header",), where, flags)
+        field_flags(snippet, KNOWN["snippet"], f"{where} > snippet", flags)
         check_text(items(snippet, "values"), "snippet value", limits["snippet_value"], where, flags)
         for text in items(snippet, "values"):
             flags += copy_flags(text, f"{where} > snippet", proof)
@@ -182,11 +200,22 @@ def check_assets(campaign, where, limits, proof, flags):
         flags.append(flag(where, "thin", "no sitelinks or callouts drafted", "check"))
 
 
+UNDECIDED = re.compile(r"|tb[acd]|to ?do|n ?/? ?a|none|null|unknown|undecided|pending|placeholder|event|conversions?|(?:main|primary) conversions?|x+|test|"
+                       r"to be (?:decided|confirmed|determined|defined|agreed)|not (?:sure|decided|set|known|defined)(?: yet)?")
+NO_RESULT = re.compile(r"(?:all |any |website |web ?site |site |landing |home ?|key )*(?:page ?views?|page ?loads?|page ?visits?|views?|sessions?|visits?|visitors?|users?|traffic|"
+                       r"impressions?|clicks?|scrolls?|scroll depth|session start|first visit|engaged sessions?|user engagement|time on (?:site|page))")
+
+
+def plain_event(text):
+    return " ".join(re.sub(r"[^\w/]|_", " ", norm(text)).split())
+
+
 def check_bidding(campaign, where, matches, rules, flags):
     bidding = campaign.get("bidding")
     require(isinstance(bidding, dict) and bidding.get("approach") in BIDDING,
             f"{where}: bidding needs an approach: {', '.join(BIDDING)}.")
     wants(bidding, ("reason", "assumption", "change_when"), f"{where} > bidding", flags)
+    field_flags(bidding, KNOWN["bidding"], f"{where} > bidding", flags)
     history, tested = campaign.get("conversions_last_30_days"), campaign.get("tracking_tested")
     require(history is None or (type(history) is int and history >= 0), f"{where}: conversions_last_30_days is a nonnegative whole number or null.")
     approach = bidding["approach"]
@@ -199,12 +228,19 @@ def check_bidding(campaign, where, matches, rules, flags):
         flags.append(flag(where, "values", "value bidding needs verified order amounts and currency. Confirm values_tested"))
     if "broad" in matches and approach in ("maximise_clicks", "manual_cpc"):
         flags.append(flag(where, "breadth", "keep exact and phrase until conversion bidding can guide a broad test"))
-    if campaign.get("primary_conversion") is not None:
-        wants(campaign, ("primary_conversion",), where, flags)
-        observed = items(campaign, "observe_only")
-        require(all(isinstance(event, str) for event in observed), "observe_only needs a list of event names.")
-        if norm(str(campaign["primary_conversion"])) in {norm(event) for event in observed}:
-            flags.append(flag(where, "tracking", "the bidding event also appears in observe_only"))
+    main, observed = campaign.get("primary_conversion"), items(campaign, "observe_only")
+    require(all(isinstance(event, str) for event in observed), "observe_only needs a list of event names.")
+    if not isinstance(main, str) or not main.strip():
+        flags.append(flag(where, "missing", "fill in 'primary_conversion': the one event this campaign bids for and is judged by"))
+    elif UNDECIDED.fullmatch(plain_event(main)):
+        flags.append(flag(where, "missing", f"'{clean(main)}' names no event. Decide the one event this campaign bids for and is judged by"))
+    elif NO_RESULT.fullmatch(plain_event(main)):
+        flags.append(flag(where, "tracking", f"'{clean(main)}' counts visits, not results. Bid for an order, enquiry, call or booking, and list this under observe_only"))
+    elif early_step(main):
+        flags.append(flag(where, "tracking", f"'{clean(main)}' is a step before the sale or enquiry, not the result. Bid for the order, enquiry, call or booking, and "
+                                             "list this under observe_only. If results are too rare to steer by, say so in the reason and confirm it with the owner", "check"))
+    if isinstance(main, str) and norm(main) in {norm(event) for event in observed}:
+        flags.append(flag(where, "tracking", "the bidding event also appears in observe_only"))
     if "broad" in matches and (history or 0) < rules["conversions_before_broad_match"]:
         flags.append(flag(where, "too_early", "broad match before there is a conversion record can spend on loose matches; "
                                               "start with exact and phrase"))
@@ -215,10 +251,14 @@ def check(plan, limits):
             "This is not a version 1 google-search plan. See references/campaign-plan.md.")
     flags, campaigns, currency = [], objects(plan, "campaigns"), str(plan.get("currency", ""))
     require(campaigns, "The plan has no campaigns.")
+    field_flags(plan, KNOWN["plan"], "plan", flags)
+    for entry in items(plan, "proof"):
+        field_flags(entry, KNOWN["proof"], "proof", flags)
     proof = read_proof(plan)
     ceiling, planned, seen, names = plan_money(plan.get("total_budget"), "total_budget"), ZERO, {}, set()
     if not re.fullmatch("[A-Z]{3}", currency) or not ceiling:
         flags.append(flag("budget", "missing", "give a currency code and a positive total_budget for this channel"))
+        currency = currency if re.fullmatch("[A-Z]{3}", currency) else ""  # never print an unchecked one
     shared = [(f"{c.get('name')} > {g.get('name')}", k["text"]) for c in campaigns for g in objects(c, "ad_groups")
               for k in objects(g, "keywords") if isinstance(k.get("text"), str)]
     for campaign in campaigns:
@@ -228,6 +268,7 @@ def check(plan, limits):
             flags.append(flag(name, "repeated", "two campaigns have the same name"))
         names.add(norm(name))
         wants(campaign, ("purpose", "locations", "language", "reason", "assumption"), name, flags)
+        field_flags(campaign, KNOWN["campaign"], name, flags)
         budget = plan_money(campaign.get("budget"), name)
         if budget is None:
             flags.append(flag(name, "missing", "no budget"))
@@ -257,6 +298,7 @@ def check(plan, limits):
                                                    f"{money(ceiling, currency)} total"))
     for index, entry in enumerate(objects(plan, "recommendations"), 1):
         wants(entry, ("what", "reason", "assumption", "wrong_if"), f"recommendation {index}", flags)
+        field_flags(entry, KNOWN["recommendation"], f"recommendation {index}", flags)
     if not objects(plan, "recommendations"):
         flags.append(flag("plan", "missing", "no recommendations with reason, assumption and what would prove them wrong"))
     return flags
@@ -271,6 +313,7 @@ def main():
     parser.add_argument("--practice", action="store_true", help="Treat the plan as fictional, whatever it says")
     parser.add_argument("--format", choices=("markdown", "json"), default="markdown")
     args = parser.parse_args()
+    output_for(args.format)
     limits, plan = read_limits(LIMITS, args.limits), read_json(args.plan)
     return report_flags(check(plan, limits), limits, args.format, practice_mode(plan, args.practice))
 

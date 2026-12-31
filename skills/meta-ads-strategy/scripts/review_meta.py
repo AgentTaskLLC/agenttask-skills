@@ -20,7 +20,7 @@ ALIASES = {
     "checkouts": ("Checkouts initiated", "Website checkouts initiated"),
     "purchases": ("Purchases", "Website purchases"), "results": ("Results",),
     "value": ("Purchases conversion value", "Purchase conversion value", "Website purchases conversion value"),
-    "result_type": ("Result indicator", "Result type"), "attribution": ("Attribution setting",),
+    "result_type": ("Result indicator", "Result type"), "objective": ("Objective", "Campaign objective"), "attribution": ("Attribution setting",),
     "currency": ("Currency",), "account": ("Account ID", "Account name"),
     "day": ("Day", "Date"), "week": ("Week",), "month": ("Month",),
     "starts": ("Reporting starts",), "ends": ("Reporting ends",),
@@ -70,48 +70,177 @@ def choose_columns(export, args):
         export.problems.append("no click column, so click-through rate and results per click are missing")
     if "link_clicks" in columns and "all_clicks" in columns:
         export.notes.append("Click figures use Link clicks, not all clicks.")
-    outcome = None
-    if args.result_type:
-        require("result_type" in columns and "results" in columns, "--result-type needs the Results and Result indicator columns.")
-        outcome = "results"
-    elif "purchases" in columns:
-        outcome = "purchases"
-        export.notes.append("Conversions are the Purchases column.")
-    elif "results" in columns:
-        outcome = "results"
-        kinds = sorted({row["result_type"] for row in export.rows
-                        if row.get("result_type") and ads.norm(row["result_type"]) not in ads.BLANKS})
-        require(len(kinds) < 2, "The Results column mixes different kinds of result, which cannot be added up: " +
-                ", ".join(ads.clean(k) for k in kinds) + ". Choose one with --result-type.")
-        export.notes.append("Conversions are the Results column" + (f" ({ads.clean(kinds[0])})." if kinds else
-                            ". The file does not say what a result is: confirm it is a sale or lead, not a click or view."))
-    else:
-        export.problems.append("no Purchases or Results column, so cost per result, waste and winners cannot be worked out")
-    if args.result_type:
-        wanted = ads.norm(args.result_type)
-        require(wanted not in ads.BLANKS, "Give a non-empty --result-type, such as lead.")
-        require(not any(r.get("results") and ads.norm(r["result_type"]) in ads.BLANKS for r in export.rows),
-                "Some positive results have no result indicator. Label or separate them before filtering.")
-        kept = [r for r in export.rows if ads.norm(r["result_type"]) in ads.BLANKS or wanted == ads.norm(r["result_type"])]
-        require(any(ads.norm(r["result_type"]) == wanted for r in kept), "No row has that result type.")
-        if len(kept) < len(export.rows):
-            export.notes.append(f"Only rows with result type '{ads.clean(args.result_type)}' or none recorded are reviewed; "
-                                f"{len(export.rows) - len(kept)} rows with other results are left out.")
-        export.rows = kept
+    settle_types(export, args)
     for row in export.rows:
         row["clicks"] = row.get(clicks) if clicks else None
-        row["conversions"] = row.get(outcome) if outcome else None
-    kinds = {ads.norm(row["result_type"]) for row in export.rows if ads.norm(row.get("result_type", "")) not in ads.BLANKS}
-    export.outcome = ("purchases",) if outcome == "purchases" or (outcome == "results" and kinds and
-                       all("purchase" in kind for kind in kinds)) else (outcome, *sorted(kinds))
-    export.clicks = clicks
-    if export.outcome != ("purchases",):
-        require(not args.target_roas, "--target-roas needs Purchases or a purchase result indicator with matching revenue.")
-        for row in export.rows:
+        kind = row["kind"]
+        row["conversions"] = None if not kind else row["purchases"] if kind == PURCHASES and "purchases" in columns else row.get("results")
+        if kind and kind != PURCHASES:
             row.pop("value", None)
             row.pop("checkouts", None)
-        if "value" in columns or "checkouts" in columns:
-            export.notes.append("Purchase value and checkout columns omitted. Confirm the result is a purchase before using them.")
+    kinds = {row["kind"] for row in export.rows}
+    export.clicks = clicks
+    if kinds - {None} and not kinds & {PURCHASES, NOTHING}:
+        require(not args.target_roas, "--target-roas needs Purchases or a purchase result indicator with matching revenue.")
+    if kinds - {PURCHASES, NOTHING, None} and ("value" in columns or "checkouts" in columns):
+        export.notes.append("Purchase value and checkout columns omitted" + (" for other kinds of result" if PURCHASES in kinds else "") +
+                            ". Confirm the result is a purchase before using them.")
+
+
+PURCHASES, NOTHING = "purchases", "no result column"
+# What a campaign objective says about its result. "Conversions" and anything else do not say enough.
+OBJECTIVES = ((r"\bsales\b", PURCHASES), (r"\bleads?\b", "leads"), (r"\btraffic\b", "traffic results"), (r"\bawareness\b", "awareness results"),
+              (r"\bengagement\b", "engagement results"), (r"\bapp\b", "app results"))
+
+
+ENOUGH = Decimal(5)  # purchases before a campaign that nobody labelled is read as a sales campaign
+
+
+def named_kind(text):
+    """A result indicator, or None if the cell is blank. Every purchase indicator is one kind, and so are the plain names for leads."""
+    kind = ads.norm(text)
+    return None if kind in ads.BLANKS else PURCHASES if "purchase" in kind else "leads" if kind in ("lead", "leads", "actions:lead") else kind
+
+
+def same_kind(asked, kind):
+    """Did the owner mean this kind? The name may be given as the export writes it or as the report prints it, with a number masked."""
+    wanted, printed = named_kind(asked), ads.norm(ads.mask(kind))
+    return wanted in (kind, printed) or wanted is not None and wanted.replace("\\", "") == printed
+
+
+def settle_types(export, args):
+    """Give every row the kind of result it is meant to bring, and say where that came from.
+
+    In this order: the owner's --result-type, the row's own result indicator, the one its ad set shows, the campaign objective, the
+    single kind its campaign shows, and last the purchases of a named campaign, if they are too many to be strays. Where none of
+    them tells, the kind is None: not judged. Purchases alone never tell what an export without campaign names was meant to bring."""
+    columns, rows = export.columns, export.rows
+    if "purchases" not in columns and "results" not in columns:
+        export.problems.append("no Purchases or Results column, so cost per result, waste and winners cannot be worked out")
+        for row in rows:
+            row["kind"] = NOTHING
+        return
+    if args.result_type:
+        filter_type(export, args.result_type)
+        for row in export.rows:
+            row["source"] = "--result-type"
+        return
+    for row in rows:
+        row["kind"] = named_kind(row.get("result_type", ""))
+        row["source"] = "the result indicator"
+    shown = {row["kind"] for row in rows} - {None}
+    require("purchases" in columns or "campaign" in columns or len(shown) < 2,
+            "The Results column mixes different kinds of result, which cannot be added up: " +
+            ", ".join(sorted(ads.clean(k) for k in shown)) + ". Choose one with --result-type.")
+    named = "campaign" in columns
+    campaigns, sets = {}, {}
+    for row in rows:
+        name = ads.norm(row.get("campaign" if named else "ad_set", ""))
+        campaigns.setdefault(name, []).append(row)
+        sets.setdefault((name, ads.norm(row.get("ad_set", ""))), []).append(row)
+    close = {key: {row["kind"] for row in group} - {None} for key, group in sets.items()}
+    open_ones = []
+    for name, members in campaigns.items():
+        known, aim = {row["kind"] for row in members} - {None}, objective_kind(members)
+        for row in [row for row in members if row["kind"] is None]:
+            near = close[name, ads.norm(row.get("ad_set", ""))]
+            if len(near) != 1:
+                near = {aim} if aim else near or known
+                row["source"] = "the objective" if aim else row["source"]
+            if row.get("results") and "result_type" in columns and not aim:
+                row["doubt"] = "it has results without a result indicator"
+            elif len(near) == 1:
+                row["kind"] = next(iter(near))
+            elif len(near) > 1:
+                row["doubt"] = "its other rows show several kinds of result"
+        if not known and not aim:
+            open_ones.append(members)
+    guess_types(export, open_ones, named)
+    for row in rows:
+        source = "purchases" if row["kind"] == PURCHASES else "results"
+        if row["kind"] and source not in columns and not (row["kind"] == PURCHASES and "results" in columns):
+            row["doubt"] = f"it is meant to bring {ads.clean(row['kind'])}, but the file has no Results column to count them"
+            row["kind"], row["uncounted"] = None, True
+    if any(row["kind"] == PURCHASES for row in rows):
+        export.notes.append(f"Purchases are counted from the {'Purchases' if 'purchases' in columns else 'Results'} column.")
+    for kind in sorted({row["kind"] for row in rows} - {None, PURCHASES}):
+        export.notes.append(f"Conversions for campaigns meant to bring {ads.clean(kind)} are the Results column.")
+    for kind, source in sorted({(row["kind"], row["source"]) for row in rows if row["kind"]}):
+        members = [row for row in rows if (row["kind"], row["source"]) == (kind, source)]
+        field = next((f for f in ("campaign", "ad_set", "ad") if f in columns), None)
+        names = list(dict.fromkeys(ads.clean(row[field], 60) or "(no name)" for row in members)) if field else []
+        which = f"{len(names)} {NAMES[field]}(s)" + ("" if args.hide_labels else ": " + ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else ""))
+        export.notes.append(f"Judged by {ads.clean(kind)} because of {source}: {which}." +
+                            (" The file does not state what they were meant to bring: confirm it." if source == GUESSED else ""))
+
+
+GUESSED = "the purchases they recorded"
+GUESS = "purchases (a guess)"  # the kind under which such campaigns are reported: apart from those whose goal the file states
+
+
+def guess_types(export, open_ones, named):
+    """Campaigns without an indicator or objective: read as sales campaigns only if purchases are clearly what they bring."""
+    def add(members, field):
+        return sum((row.get(field) or ZERO for row in members), ZERO)
+    for members in open_ones:
+        bought, results, spend = add(members, "purchases"), add(members, "results"), add(members, "spend")
+        others = [m for m in open_ones if m is not members]
+        sold, paid = sum((add(m, "purchases") for m in others), ZERO), sum((add(m, "spend") for m in others), ZERO)
+        if "results" in export.columns and results not in (ZERO, bought):
+            doubt = f"its {plain(results)} results are not purchases, and the file does not say what they are"
+        elif not named:
+            doubt = "the file has no campaign name, result indicator or objective to say what it was meant to bring"
+        elif not bought:
+            doubt = "it recorded no purchases, and the file does not say whether it was meant to, or whether purchases are tracked"
+        elif bought < ENOUGH:
+            doubt = f"{plain(bought)} purchase(s) may be strays, and the file does not say whether it was meant to bring any"
+        elif bought < 10 and sold and spend / bought > 5 * paid / sold:
+            doubt = f"it paid over five times as much per purchase as the other campaigns, so its {plain(bought)} purchases may be strays"
+        else:
+            for row in members:
+                row["kind"], row["source"] = PURCHASES, GUESSED
+            continue
+        for row in members:
+            row["doubt"] = row.get("doubt") or doubt
+
+
+def objective_kind(rows):
+    """The kind a campaign objective stands for, if all its rows agree."""
+    texts = {re.sub(r"[_\W]+", " ", ads.norm(row.get("objective", ""))).strip() for row in rows} - {"", "n a", "null"}
+    found = {next((kind for pattern, kind in OBJECTIVES if re.search(pattern, text)), None) for text in texts}
+    return found.pop() if len(found) == 1 else None
+
+
+def filter_type(export, asked):
+    """--result-type: review one kind only. Without an indicator column it is the owner's word for the whole file."""
+    wanted, columns = ads.norm(asked), export.columns
+    require(wanted not in ads.BLANKS, "Give a non-empty --result-type, such as lead.")
+    kind = named_kind(asked)
+    if kind == PURCHASES and "purchases" in columns and "result_type" not in columns:
+        export.notes.append("Every row is judged by the Purchases column because --result-type says so.")
+        for row in export.rows:
+            row["kind"] = PURCHASES
+        return
+    require("results" in columns, "--result-type needs the Results column, and the Result indicator column if the file mixes kinds.")
+    if "result_type" in columns:
+        require(not any(r.get("results") and ads.norm(r["result_type"]) in ads.BLANKS for r in export.rows),
+                "Some positive results have no result indicator. Label or separate them before filtering.")
+        def fits(row):
+            return named_kind(row["result_type"]) is not None and (wanted == ads.norm(row["result_type"]) or kind != PURCHASES and same_kind(asked, named_kind(row["result_type"])))
+        found = {named_kind(r["result_type"]) for r in export.rows if fits(r)}
+        require(found, "No row has that result type.")
+        kind = found.pop()
+        kept = [r for r in export.rows if ads.norm(r["result_type"]) in ads.BLANKS or fits(r)]
+        if len(kept) < len(export.rows):
+            export.notes.append(f"Only rows with result type '{ads.clean(asked)}' or none recorded are reviewed; "
+                                f"{len(export.rows) - len(kept)} rows with other results are left out.")
+        export.rows = kept
+    else:
+        export.notes.append(f"The file has no result indicator. Every result is read as '{ads.clean(asked)}' because --result-type says so.")
+    for row in export.rows:
+        row["kind"] = kind
+        if kind == PURCHASES:
+            row["purchases"] = row["results"]
 
 
 def parse_day(text):
@@ -294,6 +423,7 @@ def compare_creatives(segments, goal, currency, fields, hide):
 def tired_actions(readings, segments, currency):
     actions = []
     names = {item["key"]: item["label"] for item in segments}
+    guessed = {item["key"] for item in segments if item.get("result_type") == GUESS}  # tired or not is read from clicks; their cost per result is a guess
     judged = {name: r for name, r in readings.items() if r["reading"] not in NOT_COMPARED}
     falling = [name for name, r in judged.items() if r["reading"].startswith(("tiring", "response falling"))]
     if len(judged) >= 3 and len(falling) * 3 >= len(judged) * 2:
@@ -305,8 +435,8 @@ def tired_actions(readings, segments, currency):
     for name in falling:
         r = readings[name]
         often = f"frequency {plain(r['frequency_before'])} to {plain(r['frequency_after'])}, " if r["frequency_after"] else ""
-        evidence = (f"Between the two halves: {often}CTR {percent(r['ctr_before'], 2)} to {percent(r['ctr_after'], 2)}, "
-                    f"cost per result {signed(r['cpa_change'])}, CPM {signed(r['cpm_change'])}.")
+        cost = "" if name in guessed else f"cost per result {signed(r['cpa_change'])}, "
+        evidence = f"Between the two halves: {often}CTR {percent(r['ctr_before'], 2)} to {percent(r['ctr_after'], 2)}, {cost}CPM {signed(r['cpm_change'])}."
         if r["reading"] == "tiring":
             title = f"Prepare a replacement opening for {names[name]}"
             effect = "Keeps the offer alive while the audience gets something new. Prepare it before results collapse."
@@ -500,39 +630,174 @@ def watching(segments):
     return lines, actions
 
 
-def review(args):
-    level = detail_level(args.csv, args)
-    export = load(args.csv, args, level)
-    covered, cover_lines = coverage(export, args.hide_labels)
-    total = funnel(export.rows)
-    require(total["spend"], f"{export.name} shows no spend, so there is nothing to review.")
-    goal, cur = ads.Goal(args, total, export.currency), export.currency
-    fields = [f for f in PARENTS[level] if f in export.columns]
+def by_type(export, args):
+    """Split the rows by kind of result. The first kind takes --target-cpa or --target-roas; the others need --target-for."""
+    groups = {}
+    for row in export.rows:
+        groups.setdefault(GUESS if row["kind"] and row.get("source") == GUESSED else row["kind"], []).append(row)
+    unknown, guessed = groups.pop(None, []), groups.get(GUESS)
+    if guessed and PURCHASES not in groups:
+        groups[PURCHASES] = groups.pop(GUESS)  # targets are matched as for purchases; the name is put back below
+    order = sorted((k for k in groups if k != GUESS), key=lambda k: (k != PURCHASES, -sum((r["spend"] for r in groups[k]), ZERO), k))
+    targets = {}
+    for pair in args.target_for:
+        name, sep, amount = pair.rpartition("=")
+        wanted = PURCHASES if "purchase" in ads.norm(name) else ads.norm(name)
+        require(sep and wanted and re.fullmatch(r"[0-9]{1,12}(\.[0-9]{1,6})?", amount.strip()) and Decimal(amount), "--target-for needs TYPE=AMOUNT, for example lead=12.50.")
+        fits = [k for k in order if same_kind(name, k)] or [k for k in order if wanted in k]
+        require(len(fits) == 1, f"--target-for '{ads.clean(name)}' fits {len(fits) or 'none'} of the kinds of result in the file: " +
+                (", ".join(map(ads.clean, order)) or "none known") + ".")
+        targets[fits[0]] = Decimal(amount)
+    # --target-cpa belongs to purchases, or to the only kind left that it can mean. Never pick one of several.
+    left = [k for k in order if k not in targets]
+    general = PURCHASES if PURCHASES in order else left[0] if len(left) == 1 and not unknown else None
+    if args.target_cpa or args.target_roas:
+        require(not order or left and general not in targets, f"Two targets are given for {ads.clean(PURCHASES if PURCHASES in order else (order or [NOTHING])[0])}. Keep one.")
+        if order and not general:
+            export.problems.append("--target-cpa was not applied, because the file does not show which kind of result it is for: " + ", ".join(map(ads.clean, left)) +
+                                   (" or the campaigns of unknown type" if unknown else "") + ". Give it as --target-for TYPE=AMOUNT")
+    out = []
+    for kind in order:
+        options = argparse.Namespace(**vars(args))
+        if kind != general or kind in targets:
+            options.target_cpa, options.target_roas = targets.get(kind), None
+        out.append((GUESS if groups[kind] is guessed else kind, groups[kind], options))
+    if guessed and GUESS in groups:  # held against the target for purchases as well, but only as a question
+        out.insert(1, (GUESS, guessed, out[0][2]))
+    return out, unknown
 
-    def key(row):
-        return tuple(ads.norm(row[f]) for f in fields)
-    segments = ads.segment(export.rows, key, label_maker(ads.varying(export.rows, fields), args.hide_labels), total, goal)
+
+def not_judged(rows, key, label, spend, export, currency):
+    """Rows whose kind of result is unknown, or known but not counted in the file: shown with their spend, never with a verdict."""
+    groups = {}
+    for row in rows:
+        groups.setdefault(key(row), []).append(row)
+    out = []
+    for name, members in groups.items():
+        item = funnel(members, spend)
+        uncounted = all(row.get("uncounted") for row in members)
+        item.update(label=label(name, members), key=name, rows=members, verdict="unknown", low_value=False, result_type=None, uncounted=uncounted,
+                    reason=next(row["doubt"] for row in members), reading=("results not counted" if uncounted else "result type unknown") + ", not judged")
+        out.append(item)
+    out.sort(key=lambda s: (-s["spend"], s["label"]))
+    if not out:
+        return out, []
+    asked = []
+    for uncounted in (False, True):
+        part = [s for s in out if s["uncounted"] is uncounted]
+        if not part:
+            continue
+        members = [row for s in part for row in s["rows"]]
+        names = {ads.norm(row.get("campaign", "")) for row in members}
+        where = f"{len(names)} campaign(s)" if "campaign" in export.columns else "the whole file" if len(members) == len(export.rows) else f"{len(part)} line(s) of the report"
+        spent = sum((s["spend"] for s in part), ZERO)
+        cost, these = money(spent, currency), "; ".join(s["label"] for s in part[:3]) + (f" and {len(part) - 3} more" if len(part) > 3 else "")
+        if uncounted:  # the goal is known, so do not ask for it
+            export.problems.append(f"{where} with {cost} of spend: the file says what they were meant to bring, but has no 'Results' column to count it, so they are "
+                                   "not judged. Export the 'Results' column. A column with another title, such as 'Leads', is not read")
+            asked.append(ads.action(spent, "Export the 'Results' column before judging these: " + these, f"{cost} spent. First: {part[0]['reason']}.",
+                                    "Each campaign is then judged by its own result, not by another one's.", "High: the count is not in a column this script reads",
+                                    "the new export counts their results: then run the review again"))
+            continue
+        export.problems.append(f"{where} with {cost} of spend: result type unknown, not judged. Export the campaign name and the 'Result indicator' or "
+                               "'Objective' column, or state one kind for a file that holds only that with --result-type, such as --result-type purchase")
+        asked.append(ads.action(spent, "Say what these were meant to bring before judging them: " + these, f"{cost} spent. First: {part[0]['reason']}.",
+                                "Each campaign is then judged by its own result, not by another one's.", "High: the file does not say it",
+                                "you know what they were meant to bring: then state it and run the review again"))
+    return out, asked
+
+
+def ask_about_guess(segments, export, currency, level):
+    """A verdict that rests on a guessed kind of result is a question for the owner, never an action. Changes the segments."""
+    for item in segments:
+        item["verdict_if_guess_is_right"], item["reading_if_guess_is_right"] = item["verdict"], item["reading"]
+        item["verdict"], item["low_value"], item["reading"] = "unknown", False, f"check the goal; if it is sales: {item['reading']}"
+    names, cost = [s["label"] for s in segments], money(sum((s["spend"] for s in segments), ZERO), currency)
+    export.problems.append(f"{len(names)} {NAMES[level]}(s) with {cost} of spend are read as sales campaigns only because they recorded purchases. That is a guess, so there "
+                           "is no verdict on them. Export the 'Objective' or 'Result indicator' column, or confirm it with --result-type purchase if every row was meant to sell")
+    telling = [s for s in segments if s["verdict_if_guess_is_right"] in ("waste", "loser")] or segments
+    return ads.action(sum((s["spend"] for s in segments), ZERO), "Check what these were meant to bring before acting on their results: " + "; ".join(names[:3]) +
+                      (f" and {len(names) - 3} more" if len(names) > 3 else ""),
+                      f"{cost} spent. The file does not state their goal; sales is a guess from the purchases they recorded. If the guess is right: " +
+                      "; ".join(f"{s['label']}: {s['reading_if_guess_is_right']} ({s['reason']})" for s in telling[:3]) + ".",
+                      "With the goal stated, each gets a verdict by its own result.", "Low: the goal is a guess",
+                      "their goal was sales: then run the review again with --result-type purchase, or with the Objective column")
+
+
+def types_changed(old, new):
+    """Do the two files count something different for the same campaign? An unknown kind is no proof of a change."""
+    def known(export):
+        found = {}
+        for row in export.rows:
+            found.setdefault(ads.norm(row.get("campaign", "")), set()).add(row["kind"])
+        return found
+    before, after = known(old), known(new)
+    return any(before[name] - {None} and after[name] - {None} and before[name] - {None} != after[name] - {None}
+               for name in before.keys() & after.keys())
+
+
+def summary(parts, unsure, whole, currency, actions, several):
+    """The shared sentences for one kind of result, and one sentence for each other kind."""
+    if parts and not several and parts[0]["kind"] != GUESS:
+        return ads.summary(whole, parts[0]["segments"], parts[0]["goal"], currency, actions)
+    text = [f"You spent {money(whole['spend'], currency)}."]
+    if several and parts:
+        text[0] += " The file holds different kinds of result, so each campaign is judged by its own."
+    for part in parts:
+        total, goal = part["total"], part["goal"]
+        line = f"For {ads.clean(part['kind'])}: {money(total['spend'], currency)} brought {plain(total.get('conversions'))}"
+        if total.get("conversions"):
+            line += f", {money(total['cpa'], currency)} each"
+            if goal.unjudged(total):
+                line += f". Whether that meets your {goal.text()} cannot be judged: {goal.unjudged(total)}"
+            elif part["kind"] == GUESS:
+                line += ". The file does not say that sales were their goal, so this is no verdict"
+            elif goal.stated:
+                line += f", which {'meets' if goal.met(total) else 'misses'} your {goal.text()}"
+                line += {"watch": ". A gap this size could still be luck", "thin": ". That is too few to rely on"}.get(goal.judge(total)[0], "")
+        text.append(line + ".")
+    if unsure:
+        why = " and ".join(["whose result type is unknown"] * any(not s["uncounted"] for s in unsure) + ["whose results this file does not count"] * any(s["uncounted"] for s in unsure))
+        text.append(f"{money(sum((s['spend'] for s in unsure), ZERO), currency)} went to campaigns {why}. They are not judged.")
+    text.append("First thing to do: " + actions[0]["action"] + "." if actions else "No change is supported yet.")
+    return " ".join(text)
+
+
+def one_type(export, rows, kind, goal, total, whole, level, fields, key, label, args, several):
+    """Judge the rows that share one kind of result: segments, actions and their tables."""
+    cur, name = goal.currency, ads.clean(kind)
+    segments = ads.segment(rows, key, label, whole, goal)
+    question = ask_about_guess(segments, export, cur, level) if kind == GUESS else None
     for item in segments:
         item.update({k: v for k, v in funnel(item["rows"]).items() if k in ("arrive", "start", "finish", "land")})
         item["short"] = item["label"] if args.hide_labels else ads.clean(item["rows"][0][level], 60) or "(no name)"
+        item["result_type"] = None if kind == NOTHING else name
+        item["result_type_from"] = item["rows"][0].get("source")
         if item.get("reach") is not None:
             item["reach_is_unique"] = len(item["rows"]) == 1
+    # A view or a click can outnumber the clicks. Only an order or an enquiry points to double counting.
+    counted = total if kind in (PURCHASES, GUESS, NOTHING) or "lead" in kind else {**total, "cvr": None}
+    before = len(export.problems)
     ads.value_gaps(segments, goal, export)
-    first = ads.tracking_action(total, cur, goal)
-    ads.counting_problem(export, total)
+    first = ads.tracking_action(counted, cur, goal) if total["spend"] else None
+    ads.counting_problem(export, counted)
+    if several:
+        export.problems[before:] = [f"{name}: {p}".replace("in the whole file", "for these campaigns") for p in export.problems[before:]]
+        first = first and {**first, "action": f"For {name}: {first['action'][0].lower()}{first['action'][1:]}",
+                           "evidence": first["evidence"].replace("in the whole file", "for these campaigns")}
     actions = result_actions(segments, total, goal, cur, level)
-    body = ["### Results by " + NAMES[level], ""] + ads.segment_table(segments, cur, args.top) + [""]
+    body = [f"### Results by {NAMES[level]}" + (f", judged by {name}" if several else ""), ""] + \
+        ([f"Measured against: {goal.text()}", ""] if several else []) + ads.segment_table(segments, cur, args.top) + [""]
     funnel_rows = [("Clicks per impression (CTR)", total["ctr"]), ("Page views per click", total["arrive"]),
                    ("Checkouts per page view", total["start"]), ("Results per checkout", total["finish"])]
     if any(value is not None for _, value in funnel_rows[1:]):
-        body += ["### Where people drop out", ""] + ads.table(("Step", "Whole file"), [(n, percent(v, 2)) for n, v in funnel_rows]) + [""]
+        body += ["### Where people drop out", ""] + ads.table(("Step", "All of these" if several else "Whole file"), [(n, percent(v, 2)) for n, v in funnel_rows]) + [""]
         losses = [(s["label"], w["step"], money(w["here"], cur) if w["kind"] == "price" else percent(w["here"], 2),
                    money(w["other_rows"], cur) if w["kind"] == "price" else percent(w["other_rows"], 2))
                   for s in segments for w in s.get("weak_steps", [])]
         if losses:
-            body += ["Every clear loss of an ad that misses or has no result, against all other rows of the file added together "
-                     "(its own rows are left out):", ""] + ads.table(("Segment", "Step", "Here", "Other rows"), losses) + [""]
-    creative = []
+            body += [f"Every clear loss of an ad that misses or has no result, against all other rows {'with the same kind of result' if several else 'of the file'} "
+                     "added together (its own rows are left out):", ""] + ads.table(("Segment", "Step", "Here", "Other rows"), losses) + [""]
     if level == "ad":
         creative, more = compare_creatives(segments, goal, cur, fields, args.hide_labels)
         video, opening = watching(segments)
@@ -540,6 +805,45 @@ def review(args):
         body += video
         if creative:
             body += ["### Ads compared inside each ad set", ""] + creative
+    return {"segments": segments, "actions": actions, "body": body, "first": first, "question": question}
+
+
+def review(args):
+    level = detail_level(args.csv, args)
+    export = load(args.csv, args, level)
+    covered, cover_lines = coverage(export, args.hide_labels)
+    whole, cur = funnel(export.rows), export.currency
+    require(whole["spend"], f"{export.name} shows no spend, so there is nothing to review.")
+    fields = [f for f in PARENTS[level] if f in export.columns]
+
+    def key(row):
+        return tuple(ads.norm(row[f]) for f in fields)
+    label = label_maker(ads.varying(export.rows, fields), args.hide_labels)
+    kinds, unknown = by_type(export, args)
+    several = len(kinds) + bool(unknown) > 1
+    if several or not kinds:  # different results are never added together
+        for field in ("conversions", "value", "valued_conversions", "checkouts"):
+            whole.pop(field, None)
+        whole = steps(ads.rates(whole))
+        whole["cvr"] = None
+    unsure, ask = not_judged(unknown, key, label, whole["spend"], export, cur)
+    parts, segments, actions, body = [], [], [], []
+    for kind, rows, options in kinds:
+        total = funnel(rows) if several else whole
+        goal = ads.Goal(options, total, cur, "other kinds of result" if several else "")
+        part = one_type(export, rows, kind, goal, total, whole, level, fields, key, label, args, several)
+        parts.append({"kind": kind, "goal": goal, "total": total, **part})
+        segments += part["segments"]
+        actions += part["actions"]
+        body += part["body"]
+    if unsure:
+        body += ["### Not judged: " + ("results not counted" if all(s["uncounted"] for s in unsure) else "result type unknown"), ""] + ads.table(
+            ("Segment", "Spend", "Share", "CTR (per impression)", "CPC", "Reading", "Why"),
+            [(s["label"], money(s["spend"], cur), percent(s.get("share")), percent(s["ctr"], 2), money(s["cpc"], cur), s["reading"], s["reason"])
+             for s in unsure[:args.top]]) + [""]
+        if len(unsure) > args.top:
+            body += [f"{len(unsure) - args.top} more are in the JSON output.", ""]
+    segments = segments + unsure
     if args.previous:
         old = load(args.previous, args, level)
         require(old.currency == export.currency, "The two files use different currencies.")
@@ -548,7 +852,7 @@ def review(args):
         halves = (old.rows, export.rows, f"{old.name} against {export.name}")
         before = coverage(old, args.hide_labels)[0]
         export.problems += [f"{old.name}: {p}" for p in old.problems]
-        if old.outcome != export.outcome or old.clicks != export.clicks:
+        if types_changed(old, export) or old.clicks != export.clicks:
             export.problems.append("the files measure different clicks or results. Supply matching columns to compare fatigue")
             halves = None
         if before["period"] and covered["period"]:
@@ -575,7 +879,11 @@ def review(args):
     readings = {}
     body += ["### Are people tired of the ads?", ""]
     if halves:
-        readings = fatigue(key, halves[0], halves[1]) if total.get("clicks") is not None else {}
+        if whole.get("clicks") is not None:
+            for kind in dict.fromkeys(row["kind"] for row in halves[1]):  # never add up two kinds of result
+                keys = {key(row) for row in halves[1] if row["kind"] == kind}
+                readings.update(fatigue(key, [r for r in halves[0] if key(r) in keys and r["kind"] in (kind, None)],
+                                        [r for r in halves[1] if r["kind"] == kind]))
         tired = tired_actions(readings, segments, cur)
         actions += tired
         names = {item["key"]: item["label"] for item in segments}
@@ -587,27 +895,43 @@ def review(args):
                             signed(readings[n]["cpa_change"]), signed(readings[n]["cpm_change"]), readings[n]["reading"])
                            for n in shown[:args.top]])
     else:
-        often = ads.over(total["impressions"], total.get("reach"))
+        often = ads.over(whole["impressions"], whole.get("reach"))
         body.append("Cannot be judged from one period. Use comparable full weeks or give the earlier period with "
                     "--previous." + (f" For information, the rows show each person about {plain(often)} impressions on average "
                                      "(people in several rows are counted more than once)." if often else ""))
-    if first and not total.get("conversions"):
-        actions = [a for a in actions if a["action"].startswith(("Prepare", "Look for", "Find out"))]
+    silent = [p for p in parts if p["first"] and not p["total"].get("conversions")]
+    if silent:  # nothing recorded for a whole kind: only what does not depend on results stays
+        blocked = [a for p in silent for a in p["actions"]]
+        actions = [a for a in actions if not any(a is b for b in blocked)]
     # A comparison baseline has no recoverable loss. Put it after corrective actions.
     actions.sort(key=lambda a: ("as the baseline for the next test" in a["action"], -a["at_stake"]))
-    actions = ([first] if first else []) + actions
-    reach, reach_rows = reach_line(export, total)
+    actions = [p["first"] for p in parts if p["first"]] + ask + [p["question"] for p in parts if p["question"]] + actions
+    reach, reach_rows = reach_line(export, whole)
     title = ["# Meta ads review", ""] if not args.practice else ["# Meta ads review (practice)", "", f"**{ads.PRACTICE}**", ""]
-    lines = [*title, ads.summary(total, segments, goal, cur, actions), "", *cover_lines, "",
+    lines = [*title, summary(parts, unsure, whole, cur, actions, several), "", *cover_lines, "",
              "## What to do, most important first", ""] + ads.action_list(actions, 10)
-    lines += ["", "## What this is based on", ""] + ads.basis(export, total, goal, covered["period"]) + [""]
-    lines += ads.totals_table(total, cur) + reach_rows + [""] + body
+    lines += ["", "## What this is based on", ""]
+    main = parts[0] if parts else {"goal": ads.Goal(argparse.Namespace(**{**vars(args), "target_cpa": None, "target_roas": None}), {**whole, "cpa": None}, cur),
+                                   "total": whole}
+    lines += ads.basis(export, main["total"], main["goal"], covered["period"])
+    if several and parts and main["goal"].stated:
+        lines.append(f"- That target is applied to {ads.clean(parts[0]['kind'])} only. Give others their own with --target-for TYPE=AMOUNT")
+    lines += [""] + ads.totals_table(whole, cur) + reach_rows + [""]
+    if several:
+        lines += ["### Results by kind", "", "Different kinds of result are never added together.", ""] + ads.table(
+            ("Kind", "Spend", "Results", "Cost per result", "ROAS", "Measured against"),
+            [(ads.clean(p["kind"]), money(p["total"]["spend"], cur), plain(p["total"].get("conversions")), money(p["total"]["cpa"], cur),
+              ads.times(p["total"]["roas"]), p["goal"].text()) for p in parts] +
+            ([("unknown", money(sum((s["spend"] for s in unsure), ZERO), cur), "n/a", "n/a", "n/a", "not judged")] if unsure else [])) + [""]
+    lines += body
     lines += ["", "Platform results depend on its attribution rules and do not prove the ad caused the sale. "
                   "Compare with your own orders.", "",
               "Nothing in the account was changed. Each action needs a person to approve and apply it."]
-    data = {"mode": "practice" if args.practice else "real", "file": export.name, "level": level, "currency": cur, "goal": goal.text(), "covers": covered, "totals": total, "reach": reach,
-            "best": ads.best_result(segments, goal),
-            "segments": [ads.public(s) for s in segments], "notes": export.notes, "problems": export.problems,
+    data = {"mode": "practice" if args.practice else "real", "file": export.name, "level": level, "currency": cur, "goal": main["goal"].text(), "covers": covered, "totals": whole, "reach": reach,
+            "results_by_type": [{"result_type": None if p["kind"] == NOTHING else ads.clean(p["kind"]), "goal": p["goal"].text(), "totals": p["total"],
+                                 "best": ads.best_result(p["segments"], p["goal"])} for p in parts],
+            "best": ads.best_result(parts[0]["segments"], parts[0]["goal"]) if parts else None,
+            "segments": [ads.public(s) for s in sorted(segments, key=lambda s: -s["spend"])], "notes": export.notes, "problems": export.problems,
             "fatigue": [{"segment": ads.clean(" > ".join(n), 160), **r} for n, r in readings.items()] if not args.hide_labels
             else list(readings.values()), "actions": actions}
     return data, lines
@@ -620,9 +944,12 @@ def main():
     parser.add_argument("--csv", required=True, help="Export to review")
     parser.add_argument("--previous", help="Export of the earlier, equally long period, same columns")
     parser.add_argument("--by", choices=LEVELS, help="Level to review. Default: the most detailed in the file")
-    parser.add_argument("--result-type", help="Which result to count, if the Results column mixes several")
+    parser.add_argument("--result-type", help="Review only this kind of result. Without a result indicator column: what every result in the file is")
+    parser.add_argument("--target-for", action="append", default=[], metavar="TYPE=AMOUNT",
+                        help="Most you want to pay for another kind of result in the same file, such as lead=12.50. Repeatable")
     ads.export_options(parser, ALIASES)
     args = parser.parse_args()
+    ads.output_for(args.format)
     data, lines = review(args)
     print(ads.to_json(data) if args.format == "json" else "\n".join(lines))
     return int(bool(data["problems"]))

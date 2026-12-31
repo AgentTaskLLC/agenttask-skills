@@ -203,9 +203,9 @@ class Workflow(unittest.TestCase):
             head = "Campaign,Cost,Impr.,Clicks,Conversions,Conv. value"
             script = "review_search.py"
         else:
-            head = "Ad name,Spend,Impressions,Link clicks,Purchases,Purchases conversion value"
+            head = "Objective,Campaign name,Spend,Impressions,Link clicks,Purchases,Purchases conversion value"
             script = "review_meta.py"
-        self.path.write_text(head + "\nSmall gap,599.99,10000,120,14,1199.97\n", encoding="utf-8")
+        self.path.write_text(head + ("\n" if GOOGLE else "\nSales,") + "Small gap,599.99,10000,120,14,1199.97\n", encoding="utf-8")
         text = self.command(script, "--csv", self.path, "--target-roas", "2", "--practice")
         self.assertIn("1.999983x", text)
         self.assertIn("could still be luck", text)
@@ -251,13 +251,13 @@ class Workflow(unittest.TestCase):
                                   capture_output=True, text=True, timeout=30, check=True).stdout.strip()
         for number in ("0117 496 0000", "(0117) 496 0000", "+44 (0)117 496 0000", "(555) 010-4477", "+1 (555) 010-4477"):
             shown = clean("cake " + number)
-            self.assertIn("[number removed]", shown)
-            self.assertNotRegex(shown, r"\d")
-        self.assertEqual(clean("cake sam@example.com"), "cake [email removed]")
+            self.assertIn("[number removed #1]", shown)
+            self.assertNotRegex(shown.replace("#1", ""), r"\d")
+        self.assertEqual(clean("cake sam@example.com"), "cake [email removed #1]")
         for kept in ("Spring 2026-12-30 - 2027-01-05", "cake for Sam Example", "555-0142"):
             self.assertEqual(clean(kept), kept)
         entry = (HOME / "SKILL.md").read_text(encoding="utf-8")
-        for part in ("Reports repeat names from the export", "nine or more digits", "not to paste or share output"):
+        for part in ("Reports repeat names from the export", "nine or more digits", "[number removed #1]", "not to paste or share output"):
             self.assertIn(part, entry)
 
     def test_licence_travels_with_the_folder(self):

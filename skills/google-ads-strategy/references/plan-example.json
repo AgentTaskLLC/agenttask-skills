@@ -21,7 +21,7 @@
     {
       "text": "job",
       "match": "phrase",
-      "reason": "Negatives do not cover plurals, so both forms are listed",
+      "reason": "Which plurals a negative covers has changed: check the current platform rules. Until then both forms are listed",
       "must_not_block": [
         "custom birthday cake"
       ]

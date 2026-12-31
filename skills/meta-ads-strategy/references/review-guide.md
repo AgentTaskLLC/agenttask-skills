@@ -12,6 +12,7 @@ At **ad level**, four full weeks, **broken down by week**, ending long enough ag
 | Reach, Link clicks | Frequency and a fair click-through rate |
 | Purchases and Purchases conversion value, **or** Results and Result indicator | What was achieved |
 | Landing page views, Checkouts initiated | Shows where people drop out |
+| Objective or Result indicator | What each campaign is judged by. Without either there is no verdict, only a **Check**. For any goal but sales, Results is needed too: a column named after the goal, such as "Leads", is not read |
 | Week (or Day), Attribution setting, Reporting starts, Reporting ends | Trends and like-for-like comparison |
 | Campaign ID, Ad set ID, Ad ID | Proves which one is meant when names repeat |
 | 3-second video plays, Video plays at 50%, Video plays at 100%, ThruPlays | For videos: a weak opening or a weak offer |
@@ -23,13 +24,15 @@ Export as CSV, in one currency, with no age, gender or placement breakdown for t
 ## Run it
 
 ```sh
-python3 -IB scripts/review_meta.py --csv tests/data/ads-weekly.csv --target-cpa 31.50 --practice
+python3 -IB scripts/review_meta.py --csv tests/data/ads-weekly.csv --target-cpa 31.50 --result-type purchase --practice
 ```
 
 - `--target-cpa` or `--target-roas`: take it from the calculator. Without one the script compares with the file's own average and says so. "Better than average" is not "profitable". Equal results read "at the average" or "shares the best result".
 - `--previous OLDER.csv`: the period before, same length and columns, if there is no weekly breakdown.
-- `--result-type "..."`: needed if the Results column mixes, for example, purchases and link clicks.
-- For a lead campaign with both Purchases and Results, pass `--result-type` with the exact lead indicator. Purchases otherwise takes precedence. Verify that blank-type rows belong to this goal. Use qualified leads and a corresponding CPA ceiling. The checker omits purchase revenue and checkout steps for non-purchase Results. For a localized purchase indicator, use a dedicated Purchases column or explicitly map the verified purchase column.
+- **Each campaign is judged by its own kind of result.** The script takes it from the Result indicator, then from the Objective (sales, leads, traffic, awareness, engagement, app). If the file has neither, a named campaign is read as a sales campaign only if it recorded at least five purchases and no other results, and, below ten purchases, did not pay over five times as much for each as the other campaigns. The five, ten and five times are this skill's own working choices. **That reading is a guess, so it never leads to a verdict or an action on their results.** Such a campaign is listed under "purchases (a guess)", its row reads "check the goal; if it is sales: …", the report asks what it was meant to bring, and the exit code is 1. Ask the owner. If every row was meant to sell, run again with `--result-type purchase`; otherwise export the Objective. A note says what each campaign was read as and why (`result_type_from` in the JSON). Without campaign names there is no guess at all. Anything else, such as one stray purchase or a campaign with none, reads "result type unknown, not judged" with its spend, and the exit code is 1. Kinds are never added together.
+- `--target-cpa` or `--target-roas` then applies to purchases, or to the only kind in the file. With several kinds and no purchases it is not applied, and a **Check** says so. Give each kind its own with `--target-for lead=12.50`, repeatable. Name the kind as the report prints it. Without a target of its own, a kind is only compared with its own average. `lead`, `leads` and `actions:lead` are one kind; other lead indicators stay apart.
+- `--result-type "..."`: review one kind only. In a file without a Result indicator it is your statement of what every result is; `--result-type purchase` then uses the Purchases column, or Results if there is no Purchases column. Needed if the Results column mixes kinds and the file has no campaign column.
+- For a file of lead campaigns only, with both Purchases and Results, pass `--result-type` with the exact lead indicator. Without an indicator, objective or this option the script cannot know that leads were the goal. Verify that blank-type rows belong to this goal. Use qualified leads and a corresponding CPA ceiling. The checker omits purchase revenue and checkout steps for non-purchase Results. For a localized purchase indicator, use a dedicated Purchases column or explicitly map the verified purchase column.
 - `--map 'purchases=Compras'` names a column with another title. Run `--help` for field names.
 - `--practice`: for a made-up export. It puts a practice label on the report, which the file alone cannot show. Always use it when the business is invented.
 - `--by ad_set`, `--hide-labels`, `--format json` change the level, hide names, or give every figure.
@@ -38,7 +41,7 @@ Exit code 0 is a clean review, 1 means read the **Check** lines before trusting 
 
 **What it copes with:** the export's own summary row, ads without delivery, blank results, UTF-8 and UTF-16, comma, semicolon or tab, `1,234.50` and `1.234,50`, currency codes in the header. Blank results count as zero, because the export leaves them empty when nothing was recorded; if tracking was off, that zero is wrong.
 
-**What it refuses or warns about:** mixed currencies, mixed kinds of result, several attribution settings, dates such as 03/04/2026 that could be read two ways.
+**What it refuses or warns about:** mixed currencies, mixed kinds of result without campaign names, several attribution settings, dates such as 03/04/2026 that could be read two ways.
 
 The JSON field `at_stake` is spend above target for supported misses, recent spend for a fatigue check, or the affected spend for an investigation or baseline. Amounts overlap. A baseline is considered after corrective actions.
 

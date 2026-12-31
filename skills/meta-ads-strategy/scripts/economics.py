@@ -8,8 +8,8 @@ from decimal import Decimal, ROUND_CEILING
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ads_common import (PRACTICE, clean, money, over, percent, plain, practice_mode,  # noqa: E402
-                        read_json, require, run, table, times, to_json)
+from ads_common import (PRACTICE, clean, early_step, known_only, mask, masked, money, over, percent, plain, shorten,  # noqa: E402
+                        output_for, practice_mode, read_json, require, run, table, times, to_json)
 
 CHANNELS = {"google-search": "Google Search", "meta": "Meta (Facebook and Instagram)"}
 SECTIONS = ("business", "offer", "goal", "customer", "tracking", "readiness", "markets")
@@ -19,6 +19,17 @@ REQUIRED_TEXT = {
     "goal": ("main_conversion", "why", "quality_check"),
     "customer": ("who", "job"),
     "tracking": ("installed", "last_test", "consent", "attribution"),
+}
+KNOWN = {
+    "brief": ("version", "when_to_read", "mode", *SECTIONS),
+    "business": REQUIRED_TEXT["business"], "goal": REQUIRED_TEXT["goal"], "tracking": REQUIRED_TEXT["tracking"],
+    "offer": (*REQUIRED_TEXT["offer"], "proof"),
+    "customer": (*REQUIRED_TEXT["customer"], "pain", "aspiration", "trigger", "belief", "fear", "result", "alternative", "objection"),
+    "market": ("name", "currency", "where", "total_budget", "economics", "channels"),
+    "economics": ("price", "variable_cost", "margin_rate", "count_value_of", "purchases_per_customer", "days_between_purchases",
+                  "customers_per_conversion", "profit_to_keep_rate", "target_cpa", "target_roas"),
+    "channel": ("budget", "days", "cpc", "conversion_rate", "assumption_source", "past_cpa", "conversions_last_30_days", "test_groups",
+                "versions_per_group", "conversions_per_group", "learning_window_days", "conversion_delay_days"),
 }
 READY = ("proven_demand", "clear_customer", "working_landing_page", "billing_ready", "tracking_tested")
 PARTS = {"google-search": ("ad group", "ad version"), "meta": ("ad set", "test version")}
@@ -66,6 +77,7 @@ class Reader:
         if value is None:
             return None
         inner = Reader(value, f"{self.where}.{name}", self.gaps)
+        known_only(value, ("low", "base", "high"), inner.where)
         numbers = [inner.amount(case, fraction=fraction) for case in ("low", "base", "high")]
         if None in numbers:
             return None
@@ -224,6 +236,7 @@ def payback(read, unit, cpa):
 
 def channel_result(name, data, unit, economics, where, gaps):
     read = Reader(data, where, gaps)
+    known_only(data, KNOWN["channel"], where)
     budget, days = read.amount("budget", zero=True), read.count("days")
     plan = {"budget": budget, "days": days, "daily": over(budget, days)}
     cpc, rate = read.triple("cpc"), read.triple("conversion_rate", fraction=True)
@@ -295,19 +308,22 @@ def obstacles(market):
 
 def calculate(brief, only=None, practice=False):
     require(isinstance(brief, dict) and brief.get("version") == 2, "This is not a version 2 brief. See references/brief.md.")
+    known_only(brief, KNOWN["brief"], "The brief")
     absent = [name for name in SECTIONS if name not in brief]
     require(not absent, "The brief has no section: " + ", ".join(absent) + ". See references/brief.md.")
     practice, gaps = practice_mode(brief, practice), []
     for name, required in REQUIRED_TEXT.items():
         section = brief[name]
         require(isinstance(section, dict), f"{name} must be an object.")
-        for field in set(required) | section.keys():
+        known_only(section, KNOWN[name], name)
+        for field in set(required) | (section.keys() - {"notes"}):
             value = section.get(field)
             if value is None or value == [] or value == {} or (isinstance(value, str) and not value.strip()):
                 gaps.append(f"{name}.{field}")
             elif field in required:
                 require(isinstance(value, str), f"{name}.{field} must be text or null.")
     ready = Reader(brief["readiness"], "readiness", gaps)
+    known_only(brief["readiness"], READY, "readiness")
     answers = {name: ready.choice(name, ("yes", "no", "unknown")) for name in READY}
     not_ready = [name for name, value in answers.items() if value != "yes"]
     require(isinstance(brief["markets"], list) and brief["markets"], "Add at least one entry to markets.")
@@ -315,6 +331,7 @@ def calculate(brief, only=None, practice=False):
     for index, entry in enumerate(brief["markets"]):
         where = f"markets[{index}]"
         read = Reader(entry, where, gaps)
+        known_only(entry, KNOWN["market"], where)
         name, currency = read.get("name"), read.get("currency")
         require(isinstance(name, str) and name.strip() and name not in names, f"{where}.name must be text and unique.")
         names.add(name)
@@ -323,6 +340,7 @@ def calculate(brief, only=None, practice=False):
         require(isinstance(currency, str) and re.fullmatch("[A-Z]{3}", currency),
                 f"{where}.currency must be a three-letter code such as GBP.")
         economics = Reader(entry.get("economics", {}), f"{where}.economics", gaps)
+        known_only(economics.data, KNOWN["economics"], economics.where)
         unit = unit_economics(economics)
         channels = entry.get("channels")
         require(isinstance(channels, dict) and channels, f"{where}.channels needs google-search, meta or both.")
@@ -341,6 +359,9 @@ def calculate(brief, only=None, practice=False):
                                      for key, value in chosen.items()]})
     found = [obstacles(market) for market in markets]
     blockers, cautions = ([text for pair in found for text in pair[place]] for place in (0, 1))
+    main = brief["goal"].get("main_conversion")
+    if isinstance(main, str) and early_step(main):
+        cautions.append(f"The main conversion '{clean(main)}' is a step before the sale or enquiry, not the result. Check that the figures below are for the result itself.")
     if all(c["budget"] == 0 for m in markets for c in m["channels"]):
         blockers.append("There is no budget for the selected channels. Keep this as a draft.")
     complete = not (not_ready or gaps or blockers)
@@ -526,7 +547,7 @@ def markdown(result):
         if not found:
             return gap
         index = int(found.group(1))
-        return f"Market {index + 1} ({clean(result['markets'][index]['market'], 60)}): {gap[found.end():]}"
+        return f"Market {index + 1} ({shorten(mask(result['markets'][index]['market']), 60)}): {gap[found.end():]}"
     if result["missing"]:
         lines += ["## Missing from the brief", "", "Not guessed. Ask for these:"] + \
             [f"- {clean(in_words(gap), 200)}" for gap in result["missing"]] + [""]
@@ -546,8 +567,9 @@ def main():
     parser.add_argument("--practice", action="store_true", help="Treat the brief as fictional, whatever it says")
     parser.add_argument("--format", choices=("markdown", "json"), default="markdown")
     args = parser.parse_args()
+    output_for(args.format)
     result = calculate(read_json(args.brief), args.channel, args.practice)
-    print(to_json(result) if args.format == "json" else markdown(result))
+    print(to_json(masked(result)) if args.format == "json" else markdown(result))
     return int(not (result["launch_ready"] or result["simulated_ready"]))
 
 

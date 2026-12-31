@@ -46,6 +46,12 @@ class EconomicsTests(unittest.TestCase):
         self.assertEqual((unit["break_even_cpa"], unit["target_cpa"]), ("40", "31.5"))
         self.assertEqual((unit["break_even_roas"], unit["target_roas"]), ("2.125", "2.6984"))
 
+    def test_an_early_step_as_the_goal_is_a_caution(self):
+        self.brief["goal"]["main_conversion"] = "Add to cart"
+        self.assertIn("a step before the sale", str(self.result()["cautions"]))
+        self.brief["goal"]["main_conversion"] = "Paid cake order"
+        self.assertNotIn("a step before the sale", str(self.result()["cautions"]))
+
     def test_forecast_by_hand(self):
         channel = self.result()["markets"][0]["channels"][0]
         low, base, high = (channel["forecast"][k] for k in ("low", "base", "high"))
@@ -490,7 +496,7 @@ class NumberTests(unittest.TestCase):
         self.assertFalse(ads.differs(D(5), D(100), D(3), D(100)))
 
     def test_labels_are_made_safe(self):
-        self.assertEqual(ads.clean("cake | sam@example.com\n+44 7700 900123"), "cake / [email removed] [number removed]")
+        self.assertEqual(ads.clean("cake | sam@example.com\n+44 7700 900123"), "cake / [email removed #1] [number removed #1]")
         self.assertEqual(ads.clean("2026-11-02 - 2026-11-29"), "2026-11-02 - 2026-11-29")
         self.assertEqual(len(ads.clean("x" * 500)), 80)
 

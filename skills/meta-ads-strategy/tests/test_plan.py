@@ -44,6 +44,14 @@ class PlanTests(unittest.TestCase):
             self.ad["hook"] = text
             self.assertNotIn("personal", self.kinds(0), text)
 
+    def test_an_early_step_as_the_goal_is_a_check(self):
+        for value in ("Add to cart", "AddToCart", "InitiateCheckout", "Form start"):
+            self.campaign["optimise_for"] = value
+            found = [f for f in self.check(0)["flags"] if "a step before the sale" in f["message"]]
+            self.assertEqual([f["level"] for f in found], ["check"], value)
+        self.campaign["optimise_for"] = "Purchase"
+        self.assertNotIn("a step before the sale", str(self.check(0)))
+
     def test_before_and_after(self):
         for text in ("See the before and after", "Lose 10 kg with us", "From broke baker to owner in 6 weeks"):
             self.ad["hook"] = text

@@ -8,8 +8,8 @@ from decimal import Decimal, ROUND_CEILING
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ads_common import (ZERO, clean, copy_flags, flag, items, money, norm, objects, plan_money, practice_mode, read_json,  # noqa: E402
-                        read_limits, read_proof, report_flags, require, run, table, text_width, wants)
+from ads_common import (ZERO, clean, copy_flags, early_step, field_flags, flag, items, money, norm, objects, output_for, plan_money,  # noqa: E402
+                        practice_mode, read_json, read_limits, read_proof, report_flags, require, run, table, text_width, wants)
 
 LIMITS = Path(__file__).resolve().parents[1] / "references/creative-limits.json"
 OBJECTIVES = ("awareness", "traffic", "engagement", "leads", "app_promotion", "sales")
@@ -17,6 +17,18 @@ AUDIENCES = ("broad", "interests", "lookalike", "past_visitors", "customers")
 ANGLES = ("pain", "aspiration", "trigger", "belief", "fear", "result", "comparison", "objection")
 FORMATS = ("image", "video", "carousel")
 TEST_FIELDS = ("hook", "primary_text", "headline", "description", "format", "offer", "landing_page", "call_to_action", "shape", "seconds")
+KNOWN = {
+    "plan": ("when_to_read", "version", "mode", "channel", "currency", "total_budget", "days", "conversion_delay_days", "target_cpa",
+             "conversions_per_group", "proof", "campaigns", "recommendations"),
+    "campaign": ("name", "objective", "optimise_for", "locations", "quality_check", "budget", "tracking_tested",
+                 "restricted_category", "reason", "assumption", "ad_sets"),
+    "ad_set": ("name", "budget", "placements", "placements_reason", "audience", "test", "ads", "reason", "assumption"),
+    "audience": ("type", "who", "reason", "assumption", "permission", "recency", "exclusions"),
+    "test": ("changes", "question", "decide_when", "decision_rule"),
+    "ad": ("name", "angle", "hook", "proof", "primary_text", "benefit", "headline", "description", "offer", "landing_page",
+           "call_to_action", "format", "seconds", "captions", "shapes", "file_sizes"),
+    "recommendation": ("what", "reason", "assumption", "wrong_if"), "proof": ("claim", "proof"),
+}
 SENSITIVE = (r"overweight|obese|fat|depress\w*|anxi\w*|diabet\w*|disab\w*|sick|ill|pregnan\w*|infertil\w*|bald\w*|debts?|"
              r"broke|bankrupt\w*|unemployed|jobless|divorc\w*|single|lonely|gay|lesbian|transgender|muslim|christian|jewish|"
              r"hindu|atheist|immigrant|black|asian|latino|criminal record|addict\w*|alcoholic|old|elderly|over \d\d|poor")
@@ -39,6 +51,7 @@ CHANGE = re.compile(r"\bbefore\s?(?:-|\u2013|/|&|and|to)\s?after\b|"
 
 def check_ad(ad, where, limits, proof, flags):
     wants(ad, ("hook", "primary_text", "headline", "offer", "landing_page", "call_to_action", "proof"), where, flags)
+    field_flags(ad, KNOWN["ad"], where, flags)
     require(ad.get("angle") in ANGLES, f"{where}: angle must be one of {', '.join(ANGLES)}.")
     require(ad.get("format") in FORMATS, f"{where}: format must be one of {', '.join(FORMATS)}.")
     for field in ("hook", "primary_text", "headline", "description", "offer", "call_to_action"):
@@ -116,6 +129,7 @@ def check_test(ad_set, where, flags):
         flags.append(flag(where, "missing", "several ads but no 'test' saying what is compared"))
         return
     wants(test, ("question", "decide_when", "decision_rule"), f"{where} > test", flags)
+    field_flags(test, KNOWN["test"], f"{where} > test", flags)
     variable = test.get("changes")
     require(variable in TEST_FIELDS + ("angle",), f"{where}: test.changes must be one of angle, {', '.join(TEST_FIELDS)}.")
     linked = {"format": {"format", "seconds"}, "angle": {"hook", "primary_text", "headline", "description"}}.get(variable, {variable})
@@ -193,6 +207,8 @@ def check_ad_set(entry, where, limits, proof, target, flags):
     require(isinstance(audience, dict) and audience.get("type") in AUDIENCES,
             f"{where}: audience.type must be one of {', '.join(AUDIENCES)}.")
     wants(audience, ("who", "reason", "assumption"), f"{where} > audience", flags)
+    field_flags(audience, KNOWN["audience"], f"{where} > audience", flags)
+    field_flags(entry, KNOWN["ad_set"], where, flags)
     if audience["type"] in ("past_visitors", "customers", "lookalike") and not audience.get("permission"):
         flags.append(flag(f"{where} > audience", "missing", "state on what consent or permission this audience is built"))
     if entry.get("placements") != "automatic":
@@ -224,6 +240,9 @@ def check(plan, limits):
     flags, planned, names, rows = [], ZERO, set(), []
     campaigns, currency = objects(plan, "campaigns"), str(plan.get("currency", ""))
     require(campaigns, "The plan has no campaigns.")
+    field_flags(plan, KNOWN["plan"], "plan", flags)
+    for entry in items(plan, "proof"):
+        field_flags(entry, KNOWN["proof"], "proof", flags)
     proof = read_proof(plan)
     ceiling, target = plan_money(plan.get("total_budget"), "total_budget"), plan_money(plan.get("target_cpa"), "target_cpa")
     days, lag = whole_number(plan, "days", 1), whole_number(plan, "conversion_delay_days", 0)
@@ -233,6 +252,7 @@ def check(plan, limits):
                                            "conversions_per_ad_set": custom}}
     if not re.fullmatch("[A-Z]{3}", currency) or not ceiling:
         flags.append(flag("budget", "missing", "give a currency code and a positive total_budget for this channel"))
+        currency = currency if re.fullmatch("[A-Z]{3}", currency) else ""  # never print an unchecked one
     if target == 0:
         flags.append(flag("plan", "target", "target_cpa must be positive"))
     for value, field in ((days, "days"), (lag, "conversion_delay_days"), (target, "target_cpa")):
@@ -246,8 +266,12 @@ def check(plan, limits):
         names.add(norm(name))
         require(campaign.get("objective") in OBJECTIVES, f"{name}: objective must be one of {', '.join(OBJECTIVES)}.")
         wants(campaign, ("optimise_for", "locations", "quality_check", "reason", "assumption"), name, flags)
+        field_flags(campaign, KNOWN["campaign"], name, flags)
         if campaign["objective"] in ("sales", "leads") and campaign.get("tracking_tested") is not True:
             flags.append(flag(name, "tracking", "this objective learns from conversions, but tracking is not marked as tested"))
+        if campaign["objective"] in ("sales", "leads") and isinstance(campaign.get("optimise_for"), str) and early_step(campaign["optimise_for"]):
+            flags.append(flag(name, "tracking", f"'{clean(campaign['optimise_for'])}' is a step before the sale or enquiry, not the result. Optimise for the order or lead. "
+                                                "If those are too rare to learn from, say so in the reason and confirm it with the owner", "check"))
         if type(campaign.get("restricted_category")) is not bool:
             flags.append(flag(name, "missing", "say whether this is housing, jobs, credit, politics or another category "
                                                "with special rules (restricted_category true or false)"))
@@ -279,6 +303,7 @@ def check(plan, limits):
                                                    f"{money(ceiling, currency)} total"))
     for index, entry in enumerate(objects(plan, "recommendations"), 1):
         wants(entry, ("what", "reason", "assumption", "wrong_if"), f"recommendation {index}", flags)
+        field_flags(entry, KNOWN["recommendation"], f"recommendation {index}", flags)
     if not objects(plan, "recommendations"):
         flags.append(flag("plan", "missing", "no recommendations with reason, assumption and what would prove them wrong"))
     return flags, rows, show_funding(rows, currency, days, lag)
@@ -293,9 +318,10 @@ def main():
     parser.add_argument("--practice", action="store_true", help="Treat the plan as fictional, whatever it says")
     parser.add_argument("--format", choices=("markdown", "json"), default="markdown")
     args = parser.parse_args()
+    output_for(args.format)
     limits, plan = read_limits(LIMITS, args.limits), read_json(args.plan)
     flags, rows, lines = check(plan, limits)
-    return report_flags(flags, limits, args.format, practice_mode(plan, args.practice), lines, {"funding": rows})
+    return report_flags(flags, limits, args.format, practice_mode(plan, args.practice), lines, {"funding": [{**row, "where": clean(row["where"], 100)} for row in rows]})
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from decimal import Decimal as D
 from pathlib import Path
@@ -248,7 +249,7 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(found["confidence"], "Low: wording only")
         segment, found = one(95, "--target-cpa", "30")
         self.assertEqual((segment["decision"], segment["wording_only"]), ("exclude", False))
-        self.assertIn('add phrase negatives "jobs"', found["action"])
+        self.assertIn('add phrase negative "jobs"', found["action"])
         self.assertTrue(found["confidence"].startswith("Medium"))
         # Nothing converted in the whole file: tracking may be broken, so spend is no evidence.
         found = one(95, "--target-cpa", "30", rows=rows.replace(",20\n", ",0\n"), code=1)[1]
@@ -373,6 +374,170 @@ class ReviewTests(unittest.TestCase):
         data = self.review("--csv", path, "--language", "none", "--exclude-word", "impiego", "--target-cpa", "20")
         self.assertEqual({s["label"]: s["decision"] for s in data["files"][0]["segments"]},
                          {"jobs": "leave", "impiego": "exclude", "ordine": "promote"})
+
+    # ------------------------------------------------------------ would a block stop something wanted?
+
+    def two(self, first, second, *args, code=0):
+        a, b = self.write(HEAD + first, "one.csv"), self.write(HEAD + second, "two.csv")
+        return self.review("--csv", a, "--csv", b, "--target-cpa", "20", "--exclude-word", "jobs", *args, code=code)
+
+    def titles(self, data):
+        return [a["action"] for a in data["actions"]]
+
+    def test_block_is_tested_against_every_report(self):
+        waste, other = "cake jobs bristol,A,G,200,1000,50,0\ncake,A,G,100,1000,50,9\n", "steve jobs cake,B,G,30,1000,50,3\n"
+        for order in ((waste, other), (other, waste)):
+            data = self.two(*order)
+            self.assertFalse([t for t in self.titles(data) if "negative" in t])
+            action = next(a for a in data["actions"] if a["action"].startswith("Do not block 'jobs'"))
+            self.assertRegex(action["evidence"], r"'steve jobs cake' \(3 conversions\) in (one|two)\.csv, line 2")
+            item = next(s for f in data["files"] for s in f["segments"] if s["label"] == "cake jobs bristol")
+            self.assertEqual((item["decision"], len(item["block_conflicts"])), ("check", 1))
+
+    def test_block_is_tested_against_brand(self):
+        waste = "cake jobs bristol,A,G,200,1000,50,0\ncake,A,G,100,1000,50,9\n"
+        data = self.two(waste, "larch jobs,B,G,5,1000,50,0\n", "--brand", "larch", code=1)
+        self.assertFalse([t for t in self.titles(data) if "negative" in t])
+        self.assertIn("'larch jobs' (brand)", json.dumps(data["actions"]))
+        data = self.two(waste, "cake,B,G,5,1000,50,1\n", "--brand", "jobs and sons")  # the name alone is enough
+        self.assertIn("your brand name 'jobs and sons'", json.dumps(data["actions"]))
+        self.assertFalse([t for t in self.titles(data) if "negative" in t])
+
+    def test_block_without_conflict_says_what_was_tested(self):
+        waste = "cake jobs bristol,A,G,200,1000,50,0\ncake,A,G,100,1000,50,9\n"
+        action = next(a for a in self.two(waste, "cake,B,G,5,1000,50,1\n")["actions"] if '"jobs"' in a["action"])
+        self.assertIn("all 3 searches and keywords in 2 report(s): none that converted. No --brand was given", action["evidence"])
+        action = next(a for a in self.two(waste, "jobs cake,B,G,oops,1000,50,\ncake,B,G,5,1000,50,1\n", code=1)["actions"] if '"jobs"' in a["action"])
+        self.assertIn("1 matching row group(s) have no conversion figures", action["evidence"])
+
+    def test_row_left_out_for_a_broken_cost_still_counts_as_a_conflict(self):
+        data = self.two("cake jobs bristol,A,G,200,1000,50,0\ncake,A,G,100,1000,50,9\n",
+                        "steve jobs cake,B,G,pending,1000,50,3\ncake,B,G,5,1000,50,1\n", code=1)
+        self.assertTrue([t for t in self.titles(data) if t.startswith("Do not block 'jobs'")])
+
+    def test_keyword_report_is_part_of_the_test(self):
+        a = self.write(HEAD + "cake jobs bristol,A,G,200,1000,50,0\ncake,A,G,100,1000,50,9\n", "one.csv")
+        b = self.write("Keyword,Campaign,Ad group,Cost,Impr.,Clicks,Conversions\nsteve jobs cake,A,G,30,1000,50,3\n", "two.csv")
+        data = self.review("--csv", a, "--csv", b, "--target-cpa", "20", "--exclude-word", "jobs")
+        self.assertIn("the keyword 'steve jobs cake' (3 conversions)", json.dumps(data["actions"]))
+        hidden = self.run_tool("--csv", a, "--csv", b, "--target-cpa", "20", "--exclude-word", "jobs", "--hide-labels").stdout
+        self.assertNotIn("steve", hidden)
+
+    def test_shared_word_that_converted_elsewhere_is_not_a_waste_pattern(self):
+        first = "blue cake one,A,G,40,100,20,0\nblue cake two,A,G,40,100,20,0\nred,A,G,100,900,90,9\n"
+        self.assertTrue(self.two(first, "red,B,G,5,100,5,1\n")["files"][0]["word_patterns"])
+        words = [w["word"] for w in self.two(first, "blue tart,B,G,5,100,5,1\n")["files"][0]["word_patterns"]]
+        self.assertFalse([w for w in words if "blue" in w and "blue cake" != w], words)
+
+    def test_brand_is_found_however_it_is_typed(self):
+        same = {"Joe's": ("joe\u2019s cake", "joe\u2018s cake", "JOE`S cake", "joes cake", "joe s cake", "joe cake", "joes\u2019 cake"),
+                "joes": ("joe's cake", "joe\u2019s cake"), "Caf\u00e9 Lune": ("cafe lune open", "CAFE\u0301 LUNE", "cafelune", "caf\u00e9-lune", "cafe lunes"),
+                "M\u00fcller": ("muller cake", "mueller cake", "M\u00dcLLER cake"), "mueller": ("m\u00fcller cake",), "Larch & Co.": ("larch co cake", "larch and larchco"),
+                "Berry": ("berries cake", "berry's cake"), "Smith Box": ("smith boxes",), "\uff2c\uff41\uff52\uff43\uff48": ("larch cake",),
+                "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645": ("\u0645\u06cc\u062e\u0648\u0627\u0647\u0645 cake", "\u0645\u06cc \u062e\u0648\u0627\u0647\u0645")}
+        for brand, searches in same.items():
+            for search in searches:
+                path = self.write(HEAD + f"free cake,A,G,200,900,90,0\nbuy cake,A,G,100,900,90,5\n{search} free,A,G,3,90,9,0\n")
+                data = self.review("--csv", path, "--target-cpa", "30", "--brand", brand)
+                self.assertFalse([t for t in self.titles(data) if t.startswith("Exclude")], (brand, search))
+                self.assertIn("Do not block 'free'", " ".join(self.titles(data)), (brand, search))
+        for brand, search in (("Joe's", "joan cake"), ("larch", "larchmont cake"), ("art", "part cake")):
+            path = self.write(HEAD + f"free cake,A,G,200,900,90,0\nbuy cake,A,G,100,900,90,5\n{search} free,A,G,3,90,9,0\n")
+            data = self.review("--csv", path, "--target-cpa", "30", "--brand", brand)
+            self.assertTrue([t for t in self.titles(data) if t.startswith("Exclude")], (brand, search))
+        self.assertIn("letters or digits", self.run_tool("--csv", path, "--brand", "&", code=2).stderr)
+
+    def test_a_plural_brand_does_not_take_ordinary_searches(self):
+        words = "hire insurance leasing sale repair parts rental storage racks tyres wraps heaters".split()
+        path = self.write("Search term,Campaign,Cost,Impr.,Clicks,Conversions\n" + "".join(f"van {w},S,{40 - i},100,20,0\n" for i, w in enumerate(words)) +
+                          "vans store,S,5,50,9,3\ntrainers uk,S,300,5000,200,12\n")
+        data = self.review("--csv", path, "--target-cpa", "25", "--brand", "Vans")
+        self.assertIn("searches containing 'van'", data["actions"][0]["action"])
+        self.assertIn("414.00", json.dumps(data["actions"][0]))
+        self.assertEqual([s["label"] for s in data["files"][0]["segments"] if s["brand"]], ["vans store"])
+        self.assertEqual(data["files"][0]["totals_without_brand"]["cpa"], "59.5")
+
+    def test_a_brand_with_a_joining_sign_is_kept_apart(self):
+        rows = ("emergency electrician leeds,A,G,310,2100,95,12\nsmith and sons electrical,A,G,22.10,140,31,7\nelectrician jobs leeds,A,G,131,900,52,0\n"
+                "ev charger installer near me,A,G,216.90,800,78,4\nsmith & sons reviews,A,G,9,60,8,1\nsmith and sons jobs,A,G,2,20,2,0\n")
+        path, seen = self.write(HEAD + rows), []
+        for brand in ("Smith & Sons", "Smith and Sons", "Smith + Sons", "Smith 'n' Sons"):
+            data = self.review("--csv", path, "--target-cpa", "30", "--brand", brand)
+            self.assertEqual(sum(s["brand"] for s in data["files"][0]["segments"]), 3, brand)
+            self.assertTrue([t for t in self.titles(data) if t.startswith("Do not block 'jobs'")], brand)
+            self.assertFalse([t for t in self.titles(data) if "negative" in t or "smith" in t.lower()])
+            seen.append(data["files"][0]["totals_without_brand"]["cpa"])
+        self.assertEqual({D(c).quantize(D("0.01")) for c in seen}, {D("41.12")})
+        # The name itself is enough, however the block is spelled.
+        alone = self.write(HEAD + "cake and sons,A,G,200,900,90,0\ncake,A,G,100,900,90,9\n", "alone.csv")
+        data = self.review("--csv", alone, "--target-cpa", "20", "--exclude-word", "and sons", "--brand", "Smith & Sons")
+        self.assertIn("your brand name 'Smith & Sons'", json.dumps(data["actions"]))
+
+    def test_the_readable_report_marks_what_was_read_as_the_brand(self):
+        rows = "state of the art free cake,A,G,300,2100,95,1\nbuy cake,A,G,100,900,90,9\n"
+        path = self.write(HEAD + rows)
+        text = self.run_tool("--csv", path, "--target-cpa", "30", "--brand", "Art").stdout
+        self.assertIn("| state of the art free cake (brand) |", text)
+        self.assertIn("Read as your brand, by spend: state of the art free cake. Read this list", text)
+        self.assertNotIn("buy cake (brand)", text)
+        self.assertIn("Nothing in this report was read as your brand", self.run_tool("--csv", path, "--target-cpa", "30", "--brand", "Larch").stdout)
+        hidden = self.run_tool("--csv", path, "--target-cpa", "30", "--brand", "Art", "--hide-labels").stdout
+        self.assertIn("by spend: line 2.", hidden)
+        self.assertNotIn("art free", hidden)
+        many = "".join(f"art cake {n},A,G,{n + 1},900,90,1\n" for n in range(12))
+        self.assertIn("; and 2 more, marked in the JSON output", self.run_tool("--csv", self.write(HEAD + many), "--target-cpa", "30", "--brand", "Art", "--top", "3").stdout)
+
+    def test_a_brand_in_a_script_without_spaces_is_a_check(self):
+        path = self.write(HEAD + "cake,A,G,100,900,90,9\n")
+        data = self.review("--csv", path, "--brand", "\u5c71\u7530\u82b1\u5e97", code=1)
+        self.assertIn("written without spaces", str(data["files"][0]["problems"]))
+        guide = (SKILL / "references/review-guide.md").read_text(encoding="utf-8")
+        for part in ("without spaces", "apostrophe", "misspelling"):
+            self.assertIn(part, guide)
+
+    def test_close_forms_of_a_block_in_wanted_searches_are_named(self):
+        for wanted, block in (("cake recipes book", "recipe"), ("cake recipe book", "recipes"), ("jobseeker cake", "jobs"), ("larch jobs cake", "job")):
+            path = self.write(HEAD + f"cake {block},A,G,200,1000,50,0\ncake,A,G,100,1000,50,9\n{wanted},A,G,5,90,9,3\n")
+            data = self.review("--csv", path, "--target-cpa", "20", "--exclude-word", block)
+            action = next(a for a in data["actions"] if "phrase negative" in a["action"])
+            if wanted == "jobseeker cake":
+                self.assertNotIn("close forms", action["action"])  # neither a plural nor a longer form
+                continue
+            self.assertIn("after checking the close forms", action["action"], wanted)
+            self.assertIn(f"'{wanted}' (3 conversions)", action["evidence"])
+
+    def test_large_reports_finish_within_seconds(self):
+        few = [f"cake {a} {b} {c}" for a in ("red", "blue", "free", "jobs", "big") for b in range(100) for c in range(40)]
+        many = [f"cake w{n}x v{n * 7 % 9973}y {'free' if n % 3 else 'jobs'} u{n}z" for n in range(20000)]
+        for terms in (few, many):
+            path = self.write(HEAD + "".join(f"{t},A,G,{3 + n % 5},90,9,{int(n % 50 == 0)}\n" for n, t in enumerate(terms)))
+            began = time.monotonic()
+            self.run_tool("--csv", path, "--target-cpa", "30", "--brand", "larch", "--exclude-word", "blue", "--format", "json")
+            self.assertLess(time.monotonic() - began, 25)  # about 5 seconds on a laptop; the version before took minutes
+
+    # ------------------------------------------------------------ rows read as totals
+
+    def test_total_rows_are_named(self):
+        path = self.write(HEAD + "cake,A,G,100,1000,50,9\nTotal - Wellness,A,G,40,100,10,2\nTotal: Search terms,,,100,1000,50,9\n")
+        data = self.review("--csv", path, code=1)["files"][0]
+        self.assertTrue(any("2 row(s) were read as the export's own totals" in n and "line 3 'Total - Wellness'" in n for n in data["notes"]))
+        self.assertEqual([p[:25] for p in data["problems"]], ["line 3 'Total - Wellness'"])
+        hidden = self.review("--csv", path, "--hide-labels", code=1)["files"][0]
+        self.assertNotIn("Wellness", json.dumps(hidden))
+        fine = self.write(HEAD + "cake,A,G,100,1000,50,9\nTotal: Search terms,,,100,1000,50,9\nTotal: Account,,,140,1200,70,9\n")
+        self.review("--csv", fine)
+
+    # ------------------------------------------------------------ text from the file
+
+    def test_hostile_text_and_phone_numbers(self):
+        term = "[win](http://e.example) <b>x</b> 0117 - 496 / 0123"
+        path = self.write(HEAD + f"{term} one,{term},{term},100,900,90,0\n{term} two,A,G,100,900,90,0\ncake,A,G,200,900,90,9\n")
+        for fmt in ("markdown", "json"):
+            out = self.run_tool("--csv", path, "--target-cpa", "20", "--exclude-word", "0117 496 0123", "--brand", "<i>larch", "--format", fmt).stdout
+            for piece in ("0117", "0123", "496"):
+                self.assertNotIn(piece, out)
+            if fmt == "markdown":
+                self.assertNotRegex(out, r"(?<!\\)\[win|<b>|<i>|http://")
 
 
 if __name__ == "__main__":

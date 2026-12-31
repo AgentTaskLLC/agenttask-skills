@@ -19,7 +19,14 @@ class ReviewTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
 
+    sales = True  # the made-up shops in these tests sell, and their files do not say so: state it as an owner would
+
     def run_tool(self, *args, code=0):
+        if self.sales and "--result-type" not in args:
+            head = Path(args[args.index("--csv") + 1]).read_text(encoding="utf-8-sig").split("Amount spent")
+            columns = head[0] + head[-1].split("\n")[0] if len(head) > 1 else ""
+            if "Purchases" in columns and not any(name in columns for name in ("Objective", "Result")):
+                args += ("--result-type", "purchase")
         done = subprocess.run([sys.executable, "-IB", str(SKILL / "scripts/review_meta.py"), *map(str, args)],
                               capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, code, done.stdout[-2000:] + done.stderr)
@@ -82,7 +89,7 @@ class ReviewTests(unittest.TestCase):
         self.assertIn("**One > Broad**", text)
         self.assertIn("**Two > Broad**", text)
         only_ads = "Ad name,Amount spent (USD),Impressions,Link clicks,Purchases\na,300,9000,90,20\nb,300,9000,90,20\n"
-        self.assertIn("(it has no ad set names)", self.run_tool("--csv", self.write(only_ads), "--target-cpa", "20").stdout)
+        self.assertIn("(it has no ad set names)", self.run_tool("--csv", self.write(only_ads), "--target-cpa", "20", "--result-type", "purchase").stdout)
 
     def test_return_target_is_cautious(self):
         head = HEAD.strip() + ",Purchases conversion value\n"
@@ -140,12 +147,12 @@ class ReviewTests(unittest.TestCase):
         self.assertIn("| Window display | page views per click | 22.73% | 83.53% |", text)
         self.assertIn("its own rows are left out", text)
         alone = self.write(HEAD + "C,S,a,300,9000,8000,90,0\nC,S,a,300,9000,8000,90,1\n")
-        self.assertIn("no other rows to compare", self.review("--csv", alone, "--target-cpa", "30")["actions"][0]["evidence"])
+        self.assertIn("no other rows to compare", self.review("--csv", alone, "--target-cpa", "30", "--result-type", "purchase")["actions"][0]["evidence"])
 
     def test_loss_after_the_page_without_a_checkout_column(self):
         head = "Ad name,Amount spent (USD),Impressions,Link clicks,Landing page views,Purchases\n"
         path = self.write(head + "a,300,9000,300,250,30\nb,300,9000,300,250,2\n")
-        found = next(s for s in self.review("--csv", path, "--target-cpa", "20")["segments"] if s["label"] == "b")["weak_steps"]
+        found = next(s for s in self.review("--csv", path, "--target-cpa", "20", "--result-type", "purchase")["segments"] if s["label"] == "b")["weak_steps"]
         self.assertEqual([w["step"] for w in found], ["results per page view"])
 
     def test_return_without_any_value_cannot_be_judged(self):
@@ -179,7 +186,7 @@ class ReviewTests(unittest.TestCase):
         self.assertIn("Dates: 2026-11-23 to 2026-12-20 (the file names only the first day", self.run_tool("--csv", self.write(self.florist())).stdout)
         head = "Ad name,Month,Amount spent (USD),Impressions,Link clicks,Purchases\n"
         path = self.write(head + "a,2026-11-01,50,1000,20,3\na,2026-12-01,50,1000,20,3\n")
-        self.assertIn("Dates: 2026-11-01 to 2026-12-31", self.run_tool("--csv", path).stdout)
+        self.assertIn("Dates: 2026-11-01 to 2026-12-31", self.run_tool("--csv", path, "--result-type", "purchase").stdout)
 
     def test_summary_says_what_it_covers(self):
         text = self.run_tool("--csv", WEEKLY, "--target-cpa", "31.50").stdout.split("## What to do")[0]
@@ -189,12 +196,12 @@ class ReviewTests(unittest.TestCase):
         head = "Campaign name,Campaign ID,Ad set name,Ad set ID,Ad name,Day,Amount spent (USD),Impressions,Link clicks,Purchases\n"
         rows = "C,120210000000000001,S,120210000000000002,a,2026-11-02,50,1000,20,3\n"
         path = self.write(head + rows)
-        data = self.review("--csv", path)
+        data = self.review("--csv", path, "--result-type", "purchase")
         self.assertEqual(data["covers"]["ad_sets"], [{"name": "S", "ids": ["120210000000000002"]}])
-        text = self.run_tool("--csv", path).stdout
+        text = self.run_tool("--csv", path, "--result-type", "purchase").stdout
         for part in ("C (ID 120210000000000001)", "Dates: 2026-11-02 to 2026-11-02", "Attribution setting: not in the file"):
             self.assertIn(part, text)
-        self.assertNotIn("12021", self.run_tool("--csv", path, "--hide-labels").stdout)
+        self.assertNotIn("12021", self.run_tool("--csv", path, "--result-type", "purchase", "--hide-labels").stdout)
         path = self.write(head + rows + rows.replace("0002,a", "0003,b") + rows.replace("120210000000000001", "1.2021E+17"))
         problems = " ".join(self.review("--csv", path, code=1)["problems"])
         self.assertIn("1 ad set name(s) belong to more than one ID", problems)
@@ -276,8 +283,10 @@ class ReviewTests(unittest.TestCase):
         self.assertNotIn("| better than average |", self.run_tool("--csv", path).stdout)
 
     def test_no_recorded_result_is_a_problem_not_a_clean_review(self):
+        self.sales = False
         path = self.write(HEAD + "C,S,one,300,9000,8000,300,0\n")
-        self.assertIn("not one conversion is recorded", str(self.review("--csv", path, code=1)["problems"]))
+        self.assertIn("not one conversion is recorded", str(self.review("--csv", path, "--result-type", "purchase", code=1)["problems"]))
+        self.assertIn("whether purchases are tracked", str(self.review("--csv", path, code=1)["actions"]))
 
     def test_one_period_cannot_show_fatigue(self):
         path = self.write(HEAD + "C,S,a,100,10000,2000,200,5\n")
@@ -285,7 +294,7 @@ class ReviewTests(unittest.TestCase):
 
     def test_unsafe_dates(self):
         text = "Ad name,Day,Amount spent (USD),Impressions,Link clicks,Purchases\na,03/04/2026,10,1000,20,1\na,04/04/2026,10,1000,20,1\n"
-        data = self.review("--csv", self.write(text), code=1)
+        data = self.review("--csv", self.write(text), "--result-type", "purchase", code=1)
         self.assertIn("could not be read safely", data["problems"][0])
         self.assertEqual(data["fatigue"], [])
 
@@ -320,7 +329,7 @@ class ReviewTests(unittest.TestCase):
     def test_levels_and_refusals(self):
         self.assertEqual(self.review("--csv", WEEKLY, "--by", "ad_set")["level"], "ad_set")
         campaign = self.write("Campaign name,Amount spent (USD),Impressions,Link clicks,Purchases\nA,50,1000,20,3\n")
-        self.assertEqual(self.review("--csv", campaign)["level"], "campaign")
+        self.assertEqual(self.review("--csv", campaign, "--result-type", "purchase")["level"], "campaign")
         self.assertIn("Impressions", self.run_tool("--csv", self.write("Ad name,Amount spent (USD)\na,5\n"), code=2).stderr)
         mixed = "Ad name,Currency,Amount spent,Impressions\na,USD,5,100\nb,EUR,5,100\n"
         self.assertIn("mixes currencies", self.run_tool("--csv", self.write(mixed), code=2).stderr)
@@ -434,6 +443,198 @@ class ReviewTests(unittest.TestCase):
         path = self.write("Campaign,Ad set,Ad,Spend,Impressions,Results,Result indicator\n"
                           "Campaign,Campaign,a,40,1000,3,lead\nC,S,b,20,1000,5,\n")
         self.assertIn("no result indicator", self.run_tool("--csv", path, "--result-type", "lead", code=2).stderr)
+
+    # ------------------------------------------------------------ each campaign by its own kind of result
+
+    TWO = "Campaign name,{}Amount spent (USD),Impressions,Link clicks,Purchases,Results\n"
+
+    def by_label(self, data):
+        return {s["label"]: s for s in data["segments"]}
+
+    def test_lead_campaign_is_not_judged_by_purchases(self):
+        rows = "Shop,{},600,20000,400,20,20\nEnquiries,{},400,15000,300,0,40\n"
+        for column, kinds in (("Objective,", ("Sales", "Leads")), ("Objective,", ("OUTCOME_SALES", "OUTCOME_LEADS")),
+                              ("Result indicator,", ("purchase", "actions:onsite_conversion.lead_grouped"))):
+            path = self.write(self.TWO.format(column) + rows.format(*kinds))
+            data = self.review("--csv", path, "--target-cpa", "32", "--target-for", "lead=12")
+            found = self.by_label(data)
+            self.assertEqual((found["Shop"]["conversions"], found["Enquiries"]["conversions"]), ("20", "40"))
+            self.assertEqual((found["Shop"]["reading"], found["Enquiries"]["reading"]), ("meets target", "meets target"))
+            self.assertFalse(data["actions"])
+            self.assertEqual([t["totals"]["cpa"] for t in data["results_by_type"]], ["30", "10"])
+            self.assertNotIn("conversions", data["totals"])
+
+    def test_other_kinds_never_take_the_purchase_target(self):
+        path = self.write(self.TWO.format("Objective,") + "Shop,Sales,600,20000,400,20,20\nEnquiries,Leads,400,15000,300,0,3\n")
+        data = self.review("--csv", path, "--target-cpa", "32")
+        self.assertFalse([a for a in data["actions"] if "Enquiries" in a["action"]])
+        data = self.review("--csv", path, "--target-cpa", "32", "--target-for", "leads=12")
+        self.assertTrue([a for a in data["actions"] if a["action"].startswith("Rework or stop the campaign Enquiries")])
+
+    def test_unknown_kind_is_not_judged(self):
+        self.sales = False
+        path = self.write(self.TWO.format("") + "Shop,600,20000,400,20,20\nEnquiries,400,15000,300,0,40\n")
+        data = self.review("--csv", path, "--target-cpa", "32", code=1)
+        item = self.by_label(data)["Enquiries"]
+        self.assertEqual((item["reading"], item["verdict"], item["result_type"]), ("result type unknown, not judged", "unknown", None))
+        self.assertFalse([a for a in data["actions"] if "Rework" in a["action"]])
+        self.assertTrue(any("400.00 USD of spend: result type unknown, not judged" in p for p in data["problems"]))
+        text = self.run_tool("--csv", path, "--target-cpa", "32", code=1).stdout
+        self.assertIn("| Enquiries | 400.00 USD | 40.0% |", text)
+        self.assertIn("its 40 results are not purchases", text)
+
+    def test_unknown_kind_without_a_results_column(self):
+        self.sales = False
+        path = self.write("Campaign name,Amount spent (USD),Impressions,Link clicks,Purchases\nShop,600,20000,400,20\nOther,400,15000,300,0\n")
+        data = self.review("--csv", path, "--target-cpa", "32", code=1)
+        self.assertIn("not judged", self.by_label(data)["Other"]["reading"])
+        path = self.write("Campaign name,Objective,Amount spent (USD),Impressions,Link clicks,Purchases\nShop,Sales,600,20000,400,20\nOther,Leads,400,15000,300,2\n")
+        data = self.review("--csv", path, "--target-cpa", "32", code=1)
+        self.assertIn("no Results column", self.by_label(data)["Other"]["reason"])
+
+    def test_a_known_goal_without_a_count_is_not_asked_for_again(self):
+        self.sales = False
+        head = "Campaign name,Objective,Amount spent (USD),Impressions,Link clicks,Purchases,Leads\nShop,Sales,600,20000,400,20,\nEnquiries,Leads,400,15000,300,,14\n"
+        path = self.write(head)
+        data = self.review("--csv", path, "--target-cpa", "32", code=1)
+        item, said = self.by_label(data)["Enquiries"], " ".join(data["problems"])
+        self.assertEqual((item["reading"], item["verdict"]), ("results not counted, not judged", "unknown"))
+        self.assertIn("Export the 'Results' column. A column with another title, such as 'Leads', is not read", said)
+        text = self.run_tool("--csv", path, "--target-cpa", "32", code=1).stdout
+        for wrong in ("result type unknown", "Say what these were meant", "'Objective' column"):
+            self.assertNotIn(wrong, text)
+        both = self.review("--csv", self.write(head + "Other,,100,5000,90,,3\n"), "--target-cpa", "32", code=1)
+        asked = [a["action"] for a in both["actions"] if "judging" in a["action"]]
+        self.assertEqual(sorted(asked), ["Export the 'Results' column before judging these: Enquiries", "Say what these were meant to bring before judging them: Other"])
+        self.assertIn("'Objective' column", " ".join(both["problems"]))
+
+    def test_a_sales_goal_is_judged_without_a_results_column(self):
+        self.sales = False
+        path = self.write("Campaign name,Objective,Amount spent (USD),Impressions,Link clicks,Purchases\nShop,Sales,600,20000,400,20\nOther,Sales,400,15000,300,0\n")
+        self.assertEqual(self.by_label(self.review("--csv", path, "--target-cpa", "32"))["Other"]["reading"], "spent, no result")
+
+    def test_results_without_any_label_need_the_owner(self):
+        path = self.write("Campaign name,Amount spent (USD),Impressions,Link clicks,Results\nA,400,15000,300,40\n")
+        data = self.review("--csv", path, "--target-cpa", "12", code=1)
+        self.assertEqual(self.by_label(data)["A"]["reading"], "result type unknown, not judged")
+        data = self.review("--csv", path, "--target-cpa", "12", "--result-type", "lead")
+        self.assertEqual(self.by_label(data)["A"]["reading"], "meets target")
+        self.assertTrue(any("because --result-type says so" in n for n in data["notes"]))
+
+    def test_views_are_not_double_counted_orders(self):
+        path = self.write(self.TWO.format("Objective,") + "Shop,Sales,600,20000,400,20,20\nBuzz,Awareness,100,90000,50,0,80000\n")
+        self.review("--csv", path, "--target-cpa", "32")
+
+    def test_target_for_must_fit_one_kind(self):
+        path = self.write(self.TWO.format("Objective,") + "Shop,Sales,600,20000,400,20,20\nEnquiries,Leads,400,15000,300,0,40\n")
+        for value, words in (("calls=3", "fits none"), ("leads", "TYPE=AMOUNT"), ("leads=0", "TYPE=AMOUNT")):
+            self.assertIn(words, self.run_tool("--csv", path, "--target-for", value, code=2).stderr)
+        self.assertIn("Two targets", self.run_tool("--csv", path, "--target-cpa", "3", "--target-for", "purchase=3", code=2).stderr)
+
+    def test_a_file_that_does_not_say_what_was_wanted_is_not_judged(self):
+        self.sales = False
+        path = self.write("Ad set name,Amount spent (USD),Impressions,Link clicks,Purchases\n"
+                          "Shop set,500,60000,600,20\nLead form set,900,60000,700,0\nTraffic set,300,60000,1700,0\n")
+        for target in ((), ("--target-cpa", "30")):
+            data = self.review("--csv", path, *target, code=1)
+            self.assertEqual({s["reading"] for s in data["segments"]}, {"result type unknown, not judged"})
+            self.assertTrue(data["actions"][0]["action"].startswith("Say what these were meant to bring"))
+            self.assertEqual(len(data["actions"]), 1)
+        self.assertIn("not judged", self.run_tool("--csv", path, "--target-roas", "2", code=1).stdout)
+        data = self.review("--csv", path, "--target-cpa", "30", "--result-type", "purchase")
+        self.assertEqual({s["label"]: s["verdict"] for s in data["segments"]}["Shop set"], "winner")
+        self.assertIn("because --result-type says so", str(data["notes"]))
+
+    def test_a_guess_from_purchases_is_a_check_and_never_an_action(self):
+        """The file names neither objective nor result indicator, so the kind of result is read from the purchases."""
+        self.sales = False
+        head = "Campaign name,Amount spent (USD),Impressions,Link clicks,Purchases\n"
+        for rows in ("Lead gen,3000,600000,7000,11\nShop,1000,60000,1700,60\n", "Lead gen,600,60000,700,6\nShop,700,60000,700,14\n", "Lead gen,3000,600000,7000,11\n"):
+            path = self.write(head + rows)
+            for target in (("--target-cpa", "30"), ()):
+                data = self.review("--csv", path, *target, code=1)
+                action, = data["actions"]
+                self.assertRegex(action["action"], "^Check what these were meant to bring.*Lead gen")
+                self.assertIn("sales is a guess", action["evidence"])
+                self.assertIn("Low: the goal is a guess", action["confidence"])
+                self.assertEqual({s["verdict"] for s in data["segments"]}, {"unknown"})
+                self.assertTrue(all(s["reading"].startswith("check the goal; if it is sales: ") for s in data["segments"]))
+                self.assertIn("That is a guess", str(data["problems"]))
+                self.assertIsNone(data["best"])
+                text = self.run_tool("--csv", path, *target, code=1).stdout
+                self.assertNotRegex(text, "Rework|best segment|baseline|(meets|misses) your")
+                self.assertIn("this is no verdict", text)
+        self.assertIn("if the guess is right: lead gen: misses target", self.review("--csv", path, "--target-cpa", "30", code=1)["actions"][0]["evidence"].lower())
+        # Once the owner states the goal, the verdict and its action are back.
+        for stated in (self.review("--csv", path, "--target-cpa", "30", "--result-type", "purchase"),
+                       self.review("--csv", self.write("Objective," + head + "Sales," + "Lead gen,3000,600000,7000,11\n"), "--target-cpa", "30")):
+            self.assertTrue(stated["actions"][0]["action"].startswith("Rework or stop the campaign Lead gen"))
+        # A stated sales campaign keeps its verdict, and the guessed one beside it does not take part in it.
+        path = self.write(head.replace(",Amount", ",Objective,Amount") + "Shop,Sales,1000,60000,1700,60\nOld,Sales,900,60000,1700,3\nOther,,3000,600000,7000,11\n")
+        data = self.review("--csv", path, "--target-cpa", "30", code=1)
+        found = self.by_label(data)
+        self.assertEqual([found[n]["verdict"] for n in ("Shop", "Old", "Other")], ["winner", "loser", "unknown"])
+        self.assertEqual([a["action"][:12] for a in data["actions"]], ["Check what t", "Rework or st"])
+        self.assertEqual([t["result_type"] for t in data["results_by_type"]], ["purchases", "purchases (a guess)"])
+        self.review("--csv", path, "--target-for", "purchase=30", code=1)
+        # Tired ads are read from clicks and frequency. The guessed cost per result is no part of that evidence.
+        data = self.review("--csv", WEEKLY, "--target-cpa", "31.50", code=1)
+        self.assertRegex(data["actions"][0]["action"], "^Check what these")
+        self.assertEqual({s["verdict"] for s in data["segments"]}, {"unknown"})
+        self.assertNotRegex(json.dumps(data["actions"][1:]), "cost per result|Rework|baseline")
+
+    def test_stray_purchases_do_not_decide_the_kind(self):
+        self.sales = False
+        head = "Campaign name,Amount spent (USD),Impressions,Link clicks,Purchases\n"
+        for stray, known in ((1, 40), (4, 40), (6, 400)):
+            path = self.write(head + f"Shop,500,60000,600,{known}\nLead forms,900,60000,700,{stray}\n")
+            data = self.review("--csv", path, "--target-cpa", "30", code=1)
+            found = self.by_label(data)
+            self.assertEqual(found["Lead forms"]["reading"], "result type unknown, not judged")
+            self.assertIn("stray", found["Lead forms"]["reason"])
+            self.assertEqual((found["Shop"]["result_type"], found["Shop"]["result_type_from"]), ("purchases (a guess)", "the purchases they recorded"))
+            self.assertIn("Judged by purchases because of the purchases they recorded: 1 campaign(s): Shop. The file does not state", str(data["notes"]))
+        self.review("--csv", self.write(head + "One,900,60000,700,1\n"), "--target-cpa", "30", code=1)
+        path = self.write(head.replace(",Amount", ",Objective,Amount") + "Shop,Sales,500,60000,600,1\nLead forms,Leads,900,60000,700,50\n")
+        data = self.review("--csv", path, code=1)  # the stated objective wins, whatever the counts say
+        self.assertEqual([self.by_label(data)[n]["result_type"] for n in ("Shop", "Lead forms")], ["purchases", None])
+
+    def test_a_general_target_is_never_given_to_one_of_several_kinds(self):
+        path = self.write(self.TWO.format("Objective,") + "Clicks,Traffic,470,20000,900,0,1000\nEnquiries,Leads,400,15000,300,0,5\n")
+        data = self.review("--csv", path, "--target-cpa", "30", code=1)
+        self.assertIn("--target-cpa was not applied", str(data["problems"]))
+        self.assertNotIn("your target", self.run_tool("--csv", path, "--target-cpa", "30", code=1).stdout)
+        data = self.review("--csv", path, "--target-cpa", "30", "--target-for", "traffic=0.5")
+        self.assertIn("30.00", {t["result_type"]: t["goal"] for t in data["results_by_type"]}["leads"])
+
+    def test_plain_names_for_leads_are_one_kind(self):
+        path = self.write("Campaign name,Objective,Result indicator,Amount spent (USD),Impressions,Link clicks,Results\n"
+                          "A,Leads,actions:lead,470,20000,400,30\nB,Leads,,400,15000,300,5\n")
+        for option in (("--target-for", "lead=20"), ("--target-for", "leads=20"), ("--target-for", "actions:lead=20"), ("--target-cpa", "20")):
+            self.assertEqual([t["result_type"] for t in self.review("--csv", path, *option)["results_by_type"]], ["leads"])
+
+    def test_a_masked_kind_can_be_named_as_the_report_prints_it(self):
+        path = self.write("Campaign name,Result indicator,Amount spent (USD),Impressions,Link clicks,Results\n"
+                          "A,offsite_conversion.custom.120210000000000001,500,20000,400,30\nB,offsite_conversion.custom.120210000000000002,400,15000,300,20\n")
+        kinds = [t["result_type"] for t in self.review("--csv", path)["results_by_type"]]
+        self.assertEqual(len(set(kinds)), 2)
+        data = self.review("--csv", path, "--target-for", kinds[1] + "=10")
+        self.assertEqual(["10.00" in t["goal"] for t in data["results_by_type"]], [False, True])
+        data = self.review("--csv", path, "--result-type", kinds[1])
+        self.assertEqual([s["label"] for s in data["segments"]], ["B"])
+
+    # ------------------------------------------------------------ text from the file
+
+    def test_hostile_names_and_phone_numbers(self):
+        name = "[win](http://e.example) <b>x</b> 0117 - 496 / 0123"
+        path = self.write(f"Campaign name,Ad set name,Ad name,Result indicator,Attribution setting,Amount spent (USD),Impressions,Link clicks,Results\n"
+                          f"{name},{name},{name} a,{name},{name},100,9000,90,9\n{name},{name},{name} b,{name},{name},300,9000,90,0\n")
+        for fmt in ("markdown", "json"):
+            out = self.run_tool("--csv", path, "--target-cpa", "20", "--format", fmt).stdout
+            for piece in ("0117", "0123", "496 "):
+                self.assertNotIn(piece, out)
+            if fmt == "markdown":
+                self.assertNotRegex(out, r"(?<!\\)\[win|<b>|http://")
 
 
 if __name__ == "__main__":

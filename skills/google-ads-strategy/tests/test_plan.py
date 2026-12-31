@@ -34,6 +34,35 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(result["flags"], [])
         self.assertIn("check the current platform documentation", result["limits_note"])
 
+    def test_main_conversion_is_required(self):
+        """Missing, null, blank or not text: the plan does not say what it bids for."""
+        for value in ("TBD", "to be decided", "n/a", "?", "todo", "main conversion"):
+            self.campaign["primary_conversion"] = value
+            self.assertIn("names no event", str(self.check(code=1)["flags"]), value)
+        for value in ("Page view", "page_view", "PageView", "All sessions", "Clicks", "Website visits"):
+            self.campaign["primary_conversion"] = value
+            self.assertIn("counts visits, not results", str(self.check(code=1)["flags"]), value)
+        self.campaign["observe_only"] = ["Page view"]  # the example lists early steps there, which would be a second flag
+        for value in ("Add to cart", "add_to_cart", "AddToCart", "Added a cake to the basket", "Begin checkout", "InitiateCheckout", "checkout started", "Checkout", "Cart", "View item",
+                      "Form start", "Started the enquiry form", "Brochure download", "Add payment info", "In den Warenkorb"):
+            self.campaign["primary_conversion"] = value
+            result = self.check(code=0)
+            self.assertEqual([f["level"] for f in result["flags"] if "a step before the sale" in f["message"]], ["check"], value)
+        for value in ("Paid cake order", "Lead form sent", "Store visit booked", "Click to call", "Test drive booked", "Purchase", "Checkout completed", "Quote request submitted", "App install"):
+            self.campaign["primary_conversion"] = value
+            self.assertNotIn("primary_conversion", str(self.check(0)["flags"]), value)
+        self.campaign.pop("primary_conversion")
+        for value in ("absent", None, " ", 3):
+            if value != "absent":
+                self.campaign["primary_conversion"] = value
+            found = [f["message"] for f in self.check(1)["flags"] if f["level"] == "fix"]
+            self.assertEqual([m[:28] for m in found], ["fill in 'primary_conversion'"], value)
+
+    def test_example_does_not_state_a_platform_rule_about_plurals(self):
+        text = (SKILL / "references/plan-example.json").read_text(encoding="utf-8")
+        self.assertNotIn("do not cover plurals", text)
+        self.assertIn("check the current platform rules", text)
+
     def test_length_edges(self):
         self.ad["headlines"][0] = "Birthday Cake " + "x" * 16  # exactly 30
         self.check(0)

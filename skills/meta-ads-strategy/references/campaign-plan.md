@@ -35,7 +35,7 @@ If this is not in place, plan it first. A sales campaign without tested tracking
 
 | The business wants | Objective | Watch out |
 |---|---|---|
-| Orders | Sales, optimised for purchases | If purchases are very rare, an earlier step gives more signal but a weaker link to money. Say so |
+| Orders | Sales, optimised for purchases | If purchases are very rare, an earlier step gives more signal but a weaker link to money. Say so. The checker marks common names for such steps, such as add to cart, with a `check` |
 | Enquiries | Leads, optimised for the lead | Check quality weekly: cheap leads are often poor leads |
 | App use | App promotion | Judge by use after a week, not installs |
 | People to know a local place | Awareness | Do not expect to see it in orders |
@@ -101,4 +101,4 @@ python3 -IB scripts/check_plan.py --plan references/plan-example.json --practice
 
 `claim` is the exact wording in the ad, and only that wording is cleared. The checker treats "only" in two ways: "collection only" limits the offer (`restriction`: check it matches the brief, then attach the source), while "the only bakery that ..." says nobody else does it (`exclusivity`: needs proof attached to that exact claim, or other words).
 
-It checks text that will be cut off, wording that needs proof or sounds personal, shapes and captions, tests that change two things, thin budgets and missing reasons. Fix everything marked `fix`, decide on everything marked `check`. It finds common traps by pattern; it is not a policy approval.
+It checks text that will be cut off, field names it does not know (a misspelt field would otherwise be ignored; put remarks in `notes`), wording that needs proof or sounds personal, shapes and captions, tests that change two things, thin budgets and missing reasons. Fix everything marked `fix`, decide on everything marked `check`. It finds common traps by pattern; it is not a policy approval.

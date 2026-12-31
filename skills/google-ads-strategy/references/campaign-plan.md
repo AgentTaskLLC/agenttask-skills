@@ -12,7 +12,7 @@ Read this after confirming the brief and before drafting or rebuilding campaigns
 
 All of these, with a date and a name:
 
-1. The main conversion is the step closest to money that happens often enough to count. Page views and "time on site" are never the main conversion.
+1. The main conversion is the step closest to money that happens often enough to count. Page views and "time on site" are never the main conversion. An early step, such as add to cart, begin checkout, a started form or a brochure download, gets a `check`: confirm with the owner that results are too rare to steer by, or name the order or enquiry. The checker knows common English names for such steps, not every one.
 2. A test order or enquiry was recorded once, not twice, also after refreshing the thank-you page.
 3. Orders carry their real value and currency. Phone calls or offline sales have an agreed way to be counted, or are named as a blind spot.
 4. Consent requirements for the country are met. If customer details are sent to improve matching, see below.
@@ -131,6 +131,6 @@ Lengths are draft constraints from [ad-limits.json](ad-limits.json). Always chec
 python3 -IB scripts/check_plan.py --plan references/plan-example.json --practice
 ```
 
-It checks lengths, repeated wording, negatives that block your own keywords, keywords in two groups, missing pages, bidding that is too early, budgets that do not add up, protected searches that some other negative stops, and recommendations without reasons. Fix everything marked `fix`, decide on everything marked `check`. It cannot tell whether a claim is true or a page is good.
+It checks lengths, repeated wording, a `primary_conversion` that is missing, undecided ("TBD") or only counts visits ("Page view"; it knows common English wordings, so read others yourself), field names it does not know (a misspelt field would otherwise be ignored; put remarks in `notes`), negatives that block your own keywords, keywords in two groups, missing pages, bidding that is too early, budgets that do not add up, protected searches that some other negative stops, and recommendations without reasons. Fix everything marked `fix`, decide on everything marked `check`. It cannot tell whether a claim is true or a page is good.
 
 Then turn the plan into the document described in SKILL.md, plus a build list the owner can follow in the platform's own interface: campaign → location and language → budget and bidding → ad groups and keywords → negatives → ads → assets → conversion check → review dates.
