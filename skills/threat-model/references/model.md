@@ -59,7 +59,7 @@ IDs are a letter, a hyphen and a number: `T-1`. They stay the same for life. Eve
 - **Flow direction**: `from` is the side that starts the exchange, `to` the side it contacts. A reply belongs to the same flow. Add a second flow only when the other side starts an exchange of its own, such as a webhook.
 - **Boundary**: one entry for each pair of zones that a flow connects, in either direction.
 - **Entry point sources** must cite the line that declares the route or handler. That is how `check` knows a route is modelled. In a large service, one entry point may stand for a group of routes with the same callers, authentication and kind of data. Cite every route in the group. Keep routes with weaker checks separate.
-- **Component `paths`** should together cover all deployed code and deployment files. Changes inside the scope but outside every component are reported.
+- **Component `paths`** should together cover all deployed code and deployment files. Changes inside the scope but outside every component are reported. Name folders or files. Patterns are not expanded and links are not followed: `check` reports a path that leads to no file.
 
 ## Threats
 

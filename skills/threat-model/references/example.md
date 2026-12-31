@@ -37,7 +37,7 @@ T-3 and T-4 show why one control should not be stretched over a neighbouring thr
 [add-export.diff](../tests/fixtures/add-export.diff) adds `POST /orders/export` and edits `read_order`. From the skill folder:
 
 ```text
-python3 -IB scripts/check_model.py change --model tests/fixtures/orders-api/threat-model.json --diff tests/fixtures/add-export.diff
+python3 -IB scripts/check_model.py change --model tests/fixtures/orders-api/threat-model.json --project tests/fixtures/orders-api --diff tests/fixtures/add-export.diff
 ```
 
 | Found by | Result |

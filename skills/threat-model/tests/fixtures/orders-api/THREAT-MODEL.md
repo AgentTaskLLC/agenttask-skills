@@ -332,7 +332,7 @@ Sources that disagree:
 
 ## Validation
 
-- Check status: **ok** on 2026-12-30.
+- Check status: **ok** on 2026-12-30. Not scanned: 1 test file(s), 0 file(s) of a type the script does not know.
 - Open design obligations: open or partial threats 8 (T-1, T-4, T-6, T-10, T-11, T-7, T-8, T-9); planned controls not built 1 (M-8); elements with unanswered questions 0.
 - Unresolved deployment conditions: 1 (C-2 in staging: recorded as unknown).
 

@@ -63,8 +63,8 @@ Every entry has a `sources` list. If two parts of a statement rest on different 
 
 - `text` is a copy of the line. The check uses it to notice when the code changes. Spacing is ignored, so indentation does not matter.
 - Join up to 10 consecutive lines with `\n`. Do this for controls: cite the check **and what it does or protects**, such as `@login_required` together with the function below it. A bare `@login_required` appears everywhere, and the check cannot tell which one you meant.
-- Cite the line that does the work, not the import or a comment about it.
-- Never cite a line that contains a secret value. Cite where the name is used.
+- Cite the line that does the work, not the import or a comment about it. In a Python file the script refuses a quoted passage with a line that is only a comment. In other files it cannot tell comments from code, so a control that rests only on a line that might be one is listed for you to look at.
+- Never cite a line that contains a secret value. Cite where the name is used. The script refuses values it recognizes, by pattern, and cannot recognize all of them.
 - A design document or README can support what a system is meant to do. Use `external` for it. It cannot show that a control exists.
 
 ## Disagreements
@@ -77,6 +77,7 @@ When sources conflict, do not pick one silently. Add an entry to `disagreements`
 
 - `sources_read`: what you actually read, as paths, file names and counts that `check` can compare with the project. Its format is in [model.md](model.md).
 - `not_read`: what you did not open and what it could change. *"Values of DATABASE_URL. Staging could share the production database, which would raise every staging risk."*
+- Deleting a whole condition also hides an open question, and `check` cannot notice it. Only `compare` with the previous model shows a deleted condition, so run it before every save.
 - `not_found`: what you looked for and where. *"A record of staff reads. Searched orders/ and deploy/."*
 
 ## Commands for the owner
