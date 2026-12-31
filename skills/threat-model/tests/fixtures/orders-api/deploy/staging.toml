@@ -1,0 +1,4 @@
+[service]
+name = "orders-api-staging"
+public = true
+force_https = true

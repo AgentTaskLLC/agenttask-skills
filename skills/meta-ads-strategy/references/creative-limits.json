@@ -1,0 +1,18 @@
+{
+  "when_to_read": "Use as unverified draft settings while writing copy or planning placement files.",
+  "basis": "Commonly recommended text lengths and picture shapes for Meta ads, written down from general knowledge on 2026-12-30 and not looked up again since. Most are display guidance: longer text is cut off, not refused.",
+  "before_use": "Platforms change limits without notice: check the current platform documentation and the ad preview before producing files.",
+  "visible_characters": {"primary_text": 125, "headline": 40, "description": 30},
+  "shapes": {
+    "9:16": {"suits": ["stories", "reels"], "make_at_least": [1080, 1920]},
+    "4:5": {"suits": ["feed"], "make_at_least": [1080, 1350]},
+    "1:1": {"suits": ["feed", "carousel"], "make_at_least": [1080, 1080]}
+  },
+  "house_rules": {
+    "note": "These are this skill's own cautious planning rules, not platform rules.",
+    "ads_per_ad_set": 4,
+    "longest_video_seconds": 30,
+    "conversions_per_ad_set": 10,
+    "conversions_per_version": 10
+  }
+}

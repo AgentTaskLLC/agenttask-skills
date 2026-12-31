@@ -1,0 +1,521 @@
+"""Review Google Ads exports: cost, results, waste, search terms, quality and room to grow.
+Give one or more CSV files (search terms, keywords, ad groups, campaigns or assets). The script reads
+them, computes every figure from their rows and prints a prioritised action list. It changes nothing."""
+import argparse
+import json
+import re
+import sys
+from decimal import Decimal
+from pathlib import Path
+from statistics import median
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ads_common as ads  # noqa: E402
+from ads_common import ZERO, money, percent, plain, require, times  # noqa: E402
+
+ALIASES = {
+    "campaign": ("Campaign", "Campaign name"), "ad_group": ("Ad group", "Ad group name"),
+    "keyword": ("Keyword", "Search keyword"), "term": ("Search term", "Search terms", "Query"),
+    "match_type": ("Match type", "Search terms match type", "Keyword match type", "Search keyword match type"),
+    "added": ("Added/Excluded", "Added / Excluded"), "asset": ("Asset", "Asset text"),
+    "asset_type": ("Asset type", "Asset field type"), "rating": ("Performance", "Performance label", "Asset performance"),
+    "spend": ("Cost", "Spend"), "impressions": ("Impr.", "Impressions", "Impr"),
+    "clicks": ("Clicks",), "conversions": ("Conversions",),
+    "value": ("Conv. value", "Conversion value", "Conversions value", "Total conv. value"),
+    "currency": ("Currency code", "Currency"), "event": ("Conversion action", "Conversion action name"),
+    "account": ("Customer ID", "Account", "Account name"), "network": ("Network", "Network (with search partners)"),
+    "quality": ("Quality Score", "Quality score", "Qual. score"),
+    "expected_ctr": ("Exp. CTR", "Expected CTR", "Expected click-through rate"),
+    "relevance": ("Ad relevance",), "page": ("Landing page exp.", "Landing page experience"),
+    "impression_share": ("Search impr. share", "Search impression share"),
+    "lost_budget": ("Search lost IS (budget)", "Search Lost IS (budget)"),
+    "lost_rank": ("Search lost IS (rank)", "Search Lost IS (rank)"),
+}
+NUMERIC = ("spend", "impressions", "clicks", "conversions", "value")
+LEVELS = ("term", "keyword", "ad_group", "campaign")
+PARENTS = {"term": ("term",), "keyword": ("campaign", "ad_group", "keyword", "match_type"),
+           "ad_group": ("campaign", "ad_group"), "campaign": ("campaign",)}
+NAMES = {"term": "search term", "keyword": "keyword", "ad_group": "ad group", "campaign": "campaign"}
+STAGES = (("click price", "cpc", None, "check match types and ad relevance; lower the bid limit only if both are sound"),
+          ("conversion after the click", "cvr", ("conversions", "clicks"), "compare what was searched, what the ad promises and what the "
+                                                       "landing page shows"))
+COMPONENTS = {"expected_ctr": ("expected click-through rate", "rewrite headlines so they answer this search more directly"),
+              "relevance": ("ad relevance", "move these keywords to a group with their own ad text"),
+              "page": ("landing page experience", "check the page for speed, mobile use and whether it delivers the ad's promise")}
+SMALL_WORDS = set("a an and at best buy by cheap for from i in is me my near of on or online order price prices shop "
+                  "the to with your de la le el en der die das und et y".split())
+
+
+def contains(text, phrase):
+    """Whole words, in order: how a phrase negative reads a search."""
+    have, need = ads.words(text), ads.words(phrase)
+    return bool(need) and any(have[i:i + len(need)] == need for i in range(len(have) - len(need) + 1))
+
+
+def load_themes(language, extra):
+    data = json.loads((Path(__file__).resolve().parents[1] / "references/negative-themes.json").read_text("utf-8"))
+    themes = {}
+    for code in ([] if language == "none" else language.split(",")):
+        require(code in data and isinstance(data[code], dict), f"No theme list for '{code}'. Use --exclude-word instead.")
+        for name, entries in data[code].items():
+            themes.setdefault(name, []).extend(entries)
+    if extra:
+        themes["words you listed"] = list(extra)
+    return themes, ([] if language == "none" else data["not_when"]), data["look_only"]
+
+
+def label_maker(fields, hide):
+    def make(name, members):
+        if hide:
+            shown = ", ".join(str(row["line"]) for row in members[:4])
+            return f"line {shown}" + (f" and {len(members) - 4} more" if len(members) > 4 else "")
+        row = members[0]
+        parts = [ads.clean(row[field], 60) for field in fields if row.get(field)]
+        return " > ".join(parts) if parts else "(no name)"
+    return make
+
+
+# ---------------------------------------------------------------- search terms
+
+def theme_hit(term, themes, unless, protect):
+    exceptions = [p for p in unless if contains(term, p)]
+    for name, entries in themes.items():
+        for word in entries:
+            if contains(term, word) and not any(contains(p, word) for p in [*protect, *exceptions]):
+                return name, word
+    return None
+
+
+def decide_terms(segments, goal, args):
+    """One decision per search term: promote, exclude, check, leave, or already handled."""
+    themes, unless, look_only = load_themes(args.language, args.exclude_word)
+    for item in segments:
+        states = {ads.norm(row.get("added", "")) for row in item["rows"]}
+        term = item["rows"][0]["term"]
+        hit = None if item["brand"] else theme_hit(term, themes, unless, args.protect)
+        count = item.get("conversions")
+        if hit and hit[0] in look_only and count:
+            hit = None  # comparing before buying is normal: judge it by its results
+        item["theme"], item["theme_word"] = hit or (None, None)
+        if all(state.startswith("excluded") for state in states):
+            item["decision"], item["why"] = "leave", "already excluded"
+        elif any(state.startswith("excluded") for state in states):
+            item["decision"], item["why"] = "check", "excluded on only some rows. Inspect the original campaign and group routes"
+        elif count is None:
+            item["decision"], item["why"] = ("check", f"wording suggests {hit[0]}") if hit else \
+                ("leave", "no conversion figures")
+        elif count and hit:
+            item["decision"], item["why"] = "check", f"wording suggests {hit[0]}, yet it converted: check the quality"
+        elif hit and hit[0] in look_only:
+            item["decision"], item["why"] = "check", f"wording suggests {hit[0]}: a buyer comparing, or someone to answer on another page?"
+            item["theme"] = None  # judged by its spend like any other search
+        elif hit:
+            item["decision"], item["why"] = "exclude", f"wording suggests {hit[0]}, no conversions"
+        elif item["verdict"] in ("waste", "loser") or item["low_value"]:
+            item["decision"], item["why"] = "check", item["reason"]
+        elif item["verdict"] == "unknown":
+            item["decision"], item["why"] = "check", item["reason"]
+        elif item["brand"]:
+            item["decision"], item["why"] = "leave", "brand search: report it separately"
+        elif count >= args.promote_conversions and goal.stated and goal.met(item):
+            if any(state.startswith("added") for state in states):
+                item["decision"], item["why"] = "leave", "already a keyword and within target"
+            else:
+                item["decision"], item["why"] = "promote", f"{plain(count)} conversions within target"
+        elif not goal.stated:
+            item["decision"], item["why"] = "leave", "confirm a business target before promoting"
+        elif item["verdict"] == "watch":
+            item["decision"], item["why"] = "leave", f"unproven: {item['reason']}"
+        else:
+            item["decision"], item["why"] = "leave", "relevant or unclear, and too little data"
+
+
+def word_waste(segments, goal, args):
+    """Words that keep appearing in searches with no conversions, even if each search is small."""
+    if not goal.cpa:
+        return []
+    found = {}
+    for item in segments:
+        if item["why"] == "already excluded" or item["decision"] == "exclude":
+            continue
+        tokens = ads.words(item["rows"][0]["term"])
+        pairs = [" ".join(tokens[i:i + 2]) for i in range(len(tokens) - 1)]
+        for word in set(t for t in tokens if t not in SMALL_WORDS and len(t) > 1) | \
+                {p for p in pairs if not set(p.split()) <= SMALL_WORDS}:
+            found.setdefault(word, []).append(item)
+    out = []
+    for word, group in found.items():
+        spend = sum((s["spend"] for s in group), ZERO)
+        if len(group) < 2 or any(s["conversions"] for s in group) or any(s["brand"] for s in group) or \
+                any(contains(p, word) for p in args.protect) or \
+                ads.chance_at_most(ZERO, spend / goal.cpa) > ads.CHANCE:
+            continue
+        single = any(s["verdict"] == "waste" for s in group)
+        out.append({"word": word, "note": "" if single else " Each one alone is too small to judge.", "terms": len(group), "spend": spend, "lines": {id(s) for s in group}})
+    out.sort(key=lambda w: (-w["spend"], -len(w["word"].split()), w["word"]))
+    kept = []
+    for entry in out:  # skip a pair or word that describes the same searches again
+        if not any(entry["lines"] <= other["lines"] for other in kept):
+            kept.append(entry)
+    return kept
+
+
+def term_actions(segments, waste_words, total, goal, currency):
+    actions, groups = [], {}
+    live = [s for s in segments if s["why"] != "already excluded"]
+    for item in segments:
+        if item["decision"] == "exclude":
+            groups.setdefault(item["theme"], []).append(item)
+    for theme, members in groups.items():
+        spend = sum((s["spend"] for s in members), ZERO)
+        chosen = sorted({s["theme_word"] for s in members})
+        clash = [word for word in chosen if any(s.get("conversions") and contains(s["rows"][0]["term"], word) for s in live)]
+        safe = [word for word in chosen if word not in clash]
+        title = f"Exclude searches from {theme}" if theme != "words you listed" else "Exclude searches with words you listed"
+        proposal = ", ".join(f'"{word}"' for word in safe)
+        if safe:
+            title += f": add phrase negatives {proposal}"
+        examples = "; ".join(s["label"] for s in members[:3])
+        evidence = f"{len(members)} search(es), {money(spend, currency)}, no conversions. Examples: {examples}."
+        if clash:
+            evidence += " These words also appear in searches that converted, so block only the exact unwanted searches: " + \
+                ", ".join(clash) + "."
+        actions.append(ads.action(spend, title, evidence, ads.freed(spend, total, currency),
+                                  "Medium: the wording is mixed" if clash else "High on wording, medium on amount", "you do sell to these people, or the blocked "
+                                  "wording also covers a search you want. Negatives do not cover plurals or "
+                                  "misspellings by themselves"))
+    for entry in waste_words[:5]:
+        actions.append(ads.action(entry["spend"], f"Look at searches containing '{ads.clean(entry['word'])}'",
+                                  f"{entry['terms']} different searches, {money(entry['spend'], currency)} together, no "
+                                  "conversions." + entry["note"],
+                                  ads.freed(entry["spend"], total, currency) + " Only if the word is irrelevant to you.",
+                                  "Medium", "the word describes something you sell: then improve the ad and page instead"))
+    for item in live:
+        if goal.stated and item["decision"] == "check" and (item["verdict"] in ("waste", "loser") or item["low_value"]) and \
+                not item.get("theme"):
+            excess = goal.excess(item)
+            actions.append(ads.action(excess, f"Decide on the search '{item['label']}'", f"{money(item['spend'], currency)} "
+                                      f"spent: {item['reason']}.", ads.freed(excess, total, currency) + " " +
+                                      goal.excess_basis(item) + " If it is relevant, a better matching ad and page is the alternative.",
+                                      "Low: few orders" if item["low_value"] else "Medium",
+                                      "late conversions arrive, or enquiries from it turn out to be good customers"))
+    promote = [s for s in segments if s["decision"] == "promote"]
+    if promote:
+        spend = sum((s["spend"] for s in promote), ZERO)
+        count, together = sum((s["conversions"] for s in promote), ZERO), ads.measure([r for s in promote for r in s["rows"]])
+        actions.append(ads.action(spend, "Test converting searches as their own exact-match keywords: " +
+                                  "; ".join(s["label"] for s in promote[:5]),
+                                  f"{len(promote)} search(es) brought {plain(count)} conversions at "
+                                  f"{money(spend / count, currency)} each" + (f" and {goal.score(together)}" if goal.roas else "") +
+                                  ", not marked as added.",
+                                  "Lets you give them their own ad text and see them separately. Volume may not grow.",
+                                  "Medium" if any(s["verdict"] == "winner" for s in promote) else
+                                  "Low: few conversions each", ("their return falls below" if goal.roas else
+                                                               "their cost per conversion rises above") +
+                                  " target over the next comparable period"))
+    return actions
+
+
+# ---------------------------------------------------------------- other reports
+
+def performance_actions(segments, total, goal, currency, level, no_brand=False):
+    """`total` leaves out brand rows if `no_brand`, so a brand segment is not part of it."""
+    where = "the other rows" + (" without your own name" if no_brand else "")
+    actions = []
+    if not goal.stated:
+        return actions
+    for item in segments:
+        if item["verdict"] == "waste":
+            actions.append(ads.action(item["spend"], f"Reduce or rework the {NAMES[level]} {item['label']}",
+                                      f"{money(item['spend'], currency)} spent: {item['reason']}.",
+                                      ads.freed(item["spend"], total, currency) + " " + goal.excess_basis(item), "Medium",
+                                      "conversions arrive late, or tracking missed them"))
+        elif item["verdict"] == "loser":
+            rest = total if no_brand and item["brand"] else ads.without(total, item)
+            found = item["weak_steps"] = ads.weak_steps(item, rest, STAGES)
+            excess, detail = goal.excess(item), ads.weak_text(found, rest, currency, where)
+            actions.append(ads.action(excess, f"Fix the {NAMES[level]} {item['label']}: " +
+                                      (found[0]["advice"] if found else "check the offer and its margin before the ads"),
+                                      item["reason"][0].upper() + item["reason"][1:] + "." + detail,
+                                      f"{money(excess, currency)} is the amount in question over a period "
+                                      f"like this one. {goal.excess_basis(item)}", "Medium", "the next comparable period is back within target"))
+        elif item["low_value"]:
+            actions.append(ads.low_value_action(item, goal, NAMES[level], total, currency))
+    return actions
+
+
+def share_of(rows, field, style):
+    """Impression shares cannot be added up, so only a segment with one row has one."""
+    if len(rows) != 1 or not rows[0].get(field):
+        return None
+    try:
+        return ads.share(rows[0][field], style)
+    except ads.Invalid:
+        return None
+
+
+def growth_actions(segments, export, goal, currency):
+    actions, stated = [], goal.stated
+    for item in segments:
+        budget, rank, held = (share_of(item["rows"], f, export.style) for f in ("lost_budget", "lost_rank", "impression_share"))
+        item["impression_share"], item["lost_to_budget"], item["lost_to_rank"] = \
+            (v[0] + percent(v[1]) if v else None for v in (held, budget, rank))
+        if item["verdict"] != "winner" or not stated:
+            continue  # more money needs a real target, not a file average
+        # A censored upper bound ("<10%") cannot establish a lower bound.
+        if held and held[0] != "<" and held[1] >= Decimal("0.7"):
+            actions.append(ads.action(item["spend"], f"Look for new search themes beyond {item['label']}",
+                                      f"It already appears for {held[0]}{percent(held[1])} of eligible searches, so a higher "
+                                      "bid has little left to win.", "Check for new demand before bidding more.", "Medium",
+                                      "impression share falls well below this level"))
+        elif budget and budget[0] != "<" and budget[1] >= Decimal("0.1") and \
+                rank and rank[0] != ">" and rank[1] < budget[1]:
+            actions.append(ads.action(item["spend"], f"Check eligibility for a small budget increase for {item['label']}",
+                                      f"{item['reason']}, lost to budget {budget[0]}{percent(budget[1])} and to rank "
+                                      f"{rank[0]}{percent(rank[1])}. Confirm all five conditions in references/review-guide.md first.",
+                                      "Test extra traffic within the approved cap. Its cost and volume are unknown.", "Medium",
+                                      ("incremental return falls below target" if goal.roas else
+                                       "incremental cost per conversion passes the target") +
+                                      " after two full weeks, enough conversions and the reporting delay"))
+    return actions
+
+
+def median_actions(segments, total, currency):
+    """Compare each ad group's conversion rate with the account's middle group."""
+    rated = [s for s in segments if s["cvr"] is not None]
+    if len(rated) < 3:
+        return []
+    middle, actions = median(s["cvr"] for s in rated), []
+    for item in rated:
+        item["median_cvr"] = middle
+        item["cvr_vs_median"] = ads.over(item["cvr"], middle)
+        due = item["clicks"] * middle
+        if item["cvr"] < middle and ads.chance_at_most(item["conversions"], due) <= ads.CHANCE and \
+                item["verdict"] not in ("waste", "loser", "winner"):
+            actions.append(ads.action(item["spend"], f"Compare searches, ad and page for {item['label']}",
+                                      f"{percent(item['cvr'], 2)} of clicks convert; the middle ad group reaches "
+                                      f"{percent(middle, 2)}. {plain(item['conversions'])} conversions where "
+                                      f"{plain(due, 1)} would be usual here.", "Shows whether the group mixes different "
+                                      "needs or sends people to the wrong page.", "Medium", "the gap closes with more data"))
+    return actions
+
+
+def quality_actions(segments, currency):
+    actions = []
+    for field, (name, advice) in COMPONENTS.items():
+        weak = [s for s in segments if any(ads.norm(r.get(field, "")) == "below average" for r in s["rows"])]
+        if weak:
+            spend = sum((s["spend"] for s in weak), ZERO)
+            actions.append(ads.action(spend, f"Improve {name}: {advice}",
+                                      f"{len(weak)} keyword(s) with {money(spend, currency)} of spend are rated below average "
+                                      f"on this. Largest: {'; '.join(s['label'] for s in weak[:3])}.",
+                                      "Better relevance can lower the price of a click. The size of the gain cannot be "
+                                      "worked out from this file.", "Medium", "the keyword is not worth keeping anyway"))
+    return actions
+
+
+def review_assets(export, args):
+    rows = [row for row in export.rows if ads.norm(row.get("rating", "")) not in ads.BLANKS]
+    lines, actions, counts, seen = [], [], {}, {}
+    for row in rows:
+        rating = ads.norm(row["rating"])
+        counts[rating] = counts.get(rating, 0) + 1
+    shown = [f"line {r['line']}" if args.hide_labels else ads.clean(r["asset"], 90) for r in rows]
+    low = [name for row, name in zip(rows, shown) if ads.norm(row["rating"]) == "low"]
+    if low:
+        actions.append(ads.action(ZERO, "Replace the lowest-rated assets, one or two at a time: " + "; ".join(low[:5]),
+                                  f"{len(low)} of {len(rows)} rated assets are marked Low by Google.",
+                                  "Gives the ad stronger parts to combine. The rating compares assets with each other; "
+                                  "it does not measure sales.", "Low to medium",
+                                  "a Low asset carries wording you must show, such as a legal condition"))
+    for row in export.rows:
+        key = (row.get("campaign"), row.get("ad_group"), row.get("asset_type"), " ".join(sorted(set(ads.words(row["asset"])))))
+        seen.setdefault(key, []).append(row)
+    twins = [group for group in seen.values() if len(group) > 1 and group[0]["asset"]]
+    if twins:
+        actions.append(ads.action(ZERO, "Rewrite assets that repeat each other", f"{len(twins)} sets use the same words "
+                                  f"in the same ad group. First: lines {', '.join(str(r['line']) for r in twins[0])}.",
+                                  "Each slot does a different job.", "High", "n/a"))
+    lines += ads.table(("Rating", "Assets"), sorted(counts.items())) if counts else \
+        ["No asset has a rating yet. Do not guess ratings from clicks."]
+    return {"level": "asset", "ratings": counts}, lines, actions
+
+
+# ---------------------------------------------------------------- one file
+
+def level_of(columns, asked):
+    if asked:
+        require(asked in columns, f"--by {asked} needs that column in the file.")
+        return asked
+    if "asset" in columns and "rating" in columns:
+        return "asset"
+    found = [level for level in LEVELS if level in columns]
+    require(found, "No campaign, ad group, keyword or search term column was found.")
+    return found[0]
+
+
+def peek(path, args):
+    """Find the columns first, so that the right label column can be required."""
+    needed = ("campaign", "ad_group", "keyword", "term", "asset")
+    raw = ads.read_bytes(path)
+    text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", errors="replace")
+    mapping, best = ads.parse_map(args.map, ALIASES), {}
+    for mark in ([ads.SEPARATORS[args.separator]] if args.separator else ads.SEPARATORS.values()):
+        for _, row in ads.Export.parse(text, mark)[:30]:
+            columns, _ = ads.match_columns(row, ALIASES, mapping)
+            if len(columns) >= 2 and set(needed) & set(columns) and len(columns) > len(best):
+                best = columns
+                break
+    require(best, f"No header row found in {ads.clean(Path(path).name)}. Expected columns such as Campaign, Cost and Clicks.")
+    return best
+
+
+def review(path, args):
+    level = level_of(peek(path, args), args.by)
+    options = argparse.Namespace(**vars(args))
+    if level == "asset":
+        options.labels, options.must = ("asset",), ()
+        export = ads.Export(path, ALIASES, ("impressions",), ("impressions",), ("asset", "rating"), options)
+        data, body, actions = review_assets(export, args)
+        heading = [f"## {export.name}: asset ratings", ""] + [f"- **Check:** {p}." for p in export.problems] + [""]
+        return {**data, "file": export.name, "problems": export.problems, "actions": actions}, heading + body, actions
+    options.labels = (level,)
+    options.must = ("conversions",)
+    export = ads.Export(path, ALIASES, NUMERIC, ("impressions", "clicks"), ("spend", "impressions", "clicks"), options)
+    if "value" in export.columns:
+        for row in export.rows:
+            if row["value"] is None:
+                # Preserve the cost and conversions even if the value was not recorded.
+                row["value"] = ZERO
+    export.reconcile(partial=level == "term")
+    export.single("event", "conversion actions")
+    export.single("account", "accounts")
+    fields = [f for f in PARENTS[level] if f in export.columns]
+    for row in export.rows:
+        row["brand"] = any(contains(row[field], name) for field in fields for name in args.brand)
+    total = ads.measure(export.rows)
+    others = [row for row in export.rows if not row["brand"]]
+    base = ads.measure(others) if others and len(others) < len(export.rows) else None
+    typical = base or total  # brand searches would flatter every comparison
+    require(total["spend"], f"{export.name} shows no spend, so there is nothing to review.")
+    if "conversions" not in export.columns:
+        export.problems.append("no Conversions column, so cost per conversion, waste and winners cannot be worked out")
+    if "value" not in export.columns:
+        export.notes.append("No conversion value column, so return on ad spend is not shown.")
+    if not args.brand:
+        export.notes.append("No --brand was given. Searches for your own name may flatter the averages below.")
+    goal, cur = ads.Goal(args, typical, export.currency, "brand searches" if base else ""), export.currency
+    segments = ads.segment(export.rows, lambda r: tuple(ads.norm(r[f]) for f in fields),
+                           label_maker(ads.varying(export.rows, fields), args.hide_labels), total, goal)
+    for item in segments:
+        item["brand"] = all(row["brand"] for row in item["rows"])
+    ads.value_gaps(segments, goal, export)
+    first = ads.tracking_action(total, cur, goal)
+    ads.counting_problem(export, total)
+    extra, body = {}, []
+    if level == "term":
+        decide_terms(segments, goal, args)
+        waste = word_waste(segments, goal, args) if total.get("conversions") else []
+        found = term_actions(segments, waste, typical, goal, cur)
+        body += ["### Decision per search, by spend", ""] + ads.table(
+            ("Search", "Spend", "Clicks", "Conv.", "ROAS" if goal.roas else "CPA", "Decision", "Why"),
+            [(s["label"], money(s["spend"], cur), plain(s["clicks"], 0), plain(s.get("conversions")),
+              times(s["roas"]) if goal.roas else money(s["cpa"], cur), s["decision"], s["why"]) for s in segments[:args.top]])
+        if len(segments) > args.top:
+            body.append(f"\n{len(segments) - args.top} more searches are in the JSON output.")
+        counts = {}
+        for s in segments:
+            slot = counts.setdefault(s["decision"], [0, ZERO])
+            slot[0] += 1
+            slot[1] += s["spend"]
+        body += [""] + ads.table(("Decision", "Searches", "Spend"), [(k, v[0], money(v[1], cur)) for k, v in sorted(counts.items())])
+        extra["word_patterns"] = [{k: v for k, v in w.items() if k not in ("lines", "note")} for w in waste]
+    else:
+        found = performance_actions(segments, typical, goal, cur, level, bool(base))
+        body += ["### Results by " + NAMES[level], ""] + ads.segment_table(segments, cur, args.top)
+        if level in ("campaign", "ad_group"):
+            found += growth_actions([s for s in segments if not s["brand"]], export, goal, cur)
+        if level == "ad_group" and total.get("conversions"):
+            eligible = [s for s in segments if not s["brand"]]
+            found += median_actions(eligible, typical, cur)
+            rated = [s for s in eligible if "median_cvr" in s]
+            if rated:
+                body += ["", "### Conversion rate against the non-brand group median", ""]
+                body += ads.table(("Group", "CVR", "Median CVR"), [
+                    (s["label"], percent(s["cvr"], 2), percent(s["median_cvr"], 2)) for s in rated[:args.top]])
+        if level == "keyword":
+            found += quality_actions(segments, cur)
+            if any(f in export.columns for f in ("quality", *COMPONENTS)):
+                def labels(item, field):
+                    return ", ".join(sorted({ads.clean(r[field]) for r in item["rows"] if r.get(field)})) or "n/a"
+                for item in segments:
+                    item["quality"] = {f: labels(item, f) for f in ("quality", *COMPONENTS)}
+                body += ["", "### Keyword diagnostics", ""]
+                body += ads.table(("Keyword", "Quality score", "Expected CTR", "Relevance", "Page"),
+                                  [(s["label"], *s["quality"].values()) for s in segments[:args.top]])
+    if base:
+        body += brand_split(export.rows, total, cur, goal)
+    if first and not total.get("conversions"):
+        found = [a for a in found if level == "term" and a["action"].startswith("Exclude")]
+    found.sort(key=lambda a: -a["at_stake"])
+    actions = ([first] if first else []) + found
+    head = [f"## {export.name}: by {NAMES[level]}", "", ads.summary(total, segments, goal, cur, actions, base), "",
+            "### What this is based on", ""]
+    period = next((line for line in export.preamble if re.search(r"\d{4}|\d{1,2}[./]\d", line)), None)
+    head += ads.basis(export, total, goal, period) + [""] + ads.totals_table(total, cur) + [""]
+    data = {"file": export.name, "level": level, "currency": cur, "period": period, "goal": goal.text(), "totals": total, "totals_without_brand": base, "best": ads.best_result(segments, goal),
+            "segments": [ads.public(s) for s in segments], "notes": export.notes, "problems": export.problems,
+            "actions": actions, **extra}
+    return data, head + body, actions
+
+
+def brand_split(rows_in, total, currency, goal):
+    rows = []
+    for name, wanted in (("Your brand", True), ("Everything else", False)):
+        members = [row for row in rows_in if row["brand"] is wanted]
+        if members:
+            item = ads.measure(members, total["spend"])
+            rows.append((name, money(item["spend"], currency), plain(item.get("conversions")), times(item["roas"]) if goal.roas else money(item["cpa"], currency)))
+    return ["", "### Brand searches apart", "", "People who search your name already know you. Judge the rest without them.",
+            ""] + ads.table(("Searches", "Spend", "Conv.", "ROAS" if goal.roas else "CPA"), rows)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                     epilog="Exit codes: 0 reviewed, 1 reviewed but the data has problems that limit "
+                                            "the conclusions, 2 a file cannot be used.")
+    parser.add_argument("--csv", action="append", required=True, help="Export to review. Repeat for more reports")
+    parser.add_argument("--by", choices=LEVELS, help="Level to review. Default: the most detailed in the file")
+    parser.add_argument("--brand", action="append", default=[], help="Your brand name as people type it. Repeatable")
+    parser.add_argument("--protect", action="append", default=[], help="Wording you do sell and never want blocked. Repeatable")
+    parser.add_argument("--exclude-word", action="append", default=[], help="Extra unwanted word, any language. Repeatable")
+    parser.add_argument("--language", default="en", help="Theme lists: en, es, de, fr, several as en,es, or none for only your own words")
+    parser.add_argument("--promote-conversions", type=ads.positive, default=Decimal(3),
+                        help="Conversions before a search is worth its own keyword (default 3)")
+    ads.export_options(parser, ALIASES)
+    args = parser.parse_args()
+    results, blocks, actions = [], [], []
+    for path in args.csv:
+        data, text, found = review(path, args)
+        results.append(data)
+        blocks += text + [""]
+        actions += [{**a, "file": data["file"]} for a in found]
+    lead = {"Add a conversions column and export again", "Check conversion tracking before judging any ad", "Check for double counting",
+            "Record the value of each conversion before judging the return"}
+    require(len({r["currency"] for r in results if r.get("currency")}) <= 1,
+            "The reports use different currencies. Review each currency separately.")
+    actions.sort(key=lambda a: (a["action"] not in lead, -a["at_stake"]))
+    if args.format == "json":
+        print(ads.to_json({"mode": "practice" if args.practice else "real", "files": results, "actions": actions}))
+    else:
+        lines = ["# Google Ads review", ""] if not args.practice else ["# Google Ads review (practice)", "", f"**{ads.PRACTICE}**", ""]
+        if len(args.csv) > 1:
+            lines += ["The reports below overlap: they show the same spend from different angles. Never add them up.", ""]
+        lines += ["## What to do, most important first", ""] + ads.action_list(actions, 10) + [""] + blocks
+        lines.append("Nothing in the account was changed. Each action needs a person to approve and apply it.")
+        print("\n".join(lines))
+    return int(any(data["problems"] for data in results))
+
+
+if __name__ == "__main__":
+    ads.run(main)

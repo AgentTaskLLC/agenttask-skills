@@ -1,0 +1,11 @@
+{
+  "findings": [
+    {"id": "F-1", "title": "Admin search builds SQL from the email filter", "cwe": "CWE-89",
+     "path": "orders/db.py", "line": 33, "preconditions": ["C-1"]},
+    {"id": "F-2", "title": "Database reachable without the API", "cwe": "CWE-668", "preconditions": ["C-2"]},
+    {"id": "F-3", "title": "Order creation accepts cross-site requests", "cwe": "CWE-352",
+     "path": "orders/app.py", "line": 10},
+    {"id": "F-4", "title": "An order can be read without an ownership check", "cwe": "CWE-639",
+     "path": "orders/app.py", "line": 27}
+  ]
+}

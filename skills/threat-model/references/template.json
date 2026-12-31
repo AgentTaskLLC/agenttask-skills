@@ -1,0 +1,278 @@
+{
+  "schema": 1,
+  "project": "REPLACE",
+  "scope": "REPLACE: what is inside, what is outside",
+  "scope_paths": [
+    "."
+  ],
+  "method": "STRIDE per element",
+  "reviewed_on": "2026-01-01",
+  "commit": "REPLACE with the commit read",
+  "environments": [
+    {
+      "name": "production",
+      "description": "REPLACE"
+    }
+  ],
+  "sources_read": [
+    "REPLACE"
+  ],
+  "not_read": [
+    {
+      "what": "REPLACE",
+      "why": "REPLACE",
+      "consequence": "REPLACE"
+    }
+  ],
+  "not_found": [
+    {
+      "looked_for": "REPLACE",
+      "searched": "REPLACE"
+    }
+  ],
+  "assets": [
+    {
+      "id": "A-1",
+      "name": "REPLACE",
+      "sensitivity": "high",
+      "owner": "unassigned",
+      "why": "REPLACE",
+      "sources": [
+        {
+          "type": "assumption",
+          "ref": "Replace with a cited line or an owner answer"
+        }
+      ]
+    }
+  ],
+  "zones": [
+    {
+      "id": "Z-1",
+      "name": "Internet",
+      "controlled_by": "REPLACE",
+      "sources": [
+        {
+          "type": "assumption",
+          "ref": "Replace with a cited line or an owner answer"
+        }
+      ]
+    },
+    {
+      "id": "Z-2",
+      "name": "Application",
+      "controlled_by": "REPLACE",
+      "sources": [
+        {
+          "type": "assumption",
+          "ref": "Replace with a cited line or an owner answer"
+        }
+      ]
+    }
+  ],
+  "actors": [
+    {
+      "id": "P-1",
+      "name": "REPLACE",
+      "trust": "untrusted",
+      "zone": "Z-1",
+      "sources": [
+        {
+          "type": "assumption",
+          "ref": "Replace with a cited line or an owner answer"
+        }
+      ]
+    }
+  ],
+  "components": [
+    {
+      "id": "K-1",
+      "name": "REPLACE",
+      "type": "process",
+      "zone": "Z-2",
+      "paths": [
+        "src"
+      ],
+      "sources": [
+        {
+          "type": "assumption",
+          "ref": "Replace with a cited line or an owner answer"
+        }
+      ]
+    }
+  ],
+  "entry_points": [
+    {
+      "id": "E-1",
+      "name": "REPLACE",
+      "component": "K-1",
+      "actors": [
+        "P-1"
+      ],
+      "authentication": "REPLACE",
+      "reach": {
+        "production": "unknown"
+      },
+      "sources": [
+        {
+          "type": "assumption",
+          "ref": "Replace with a cited line or an owner answer"
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "id": "B-1",
+      "name": "REPLACE",
+      "between": [
+        "Z-1",
+        "Z-2"
+      ],
+      "enforcement": [],
+      "sources": [
+        {
+          "type": "assumption",
+          "ref": "Replace with a cited line or an owner answer"
+        }
+      ]
+    }
+  ],
+  "flows": [
+    {
+      "id": "D-1",
+      "name": "REPLACE",
+      "from": "P-1",
+      "to": "K-1",
+      "assets": [
+        "A-1"
+      ],
+      "protocol": "REPLACE",
+      "sources": [
+        {
+          "type": "assumption",
+          "ref": "Replace with a cited line or an owner answer"
+        }
+      ]
+    }
+  ],
+  "mitigations": [
+    {
+      "id": "M-1",
+      "name": "REPLACE",
+      "state": "planned",
+      "owner": "unassigned",
+      "sources": [
+        {
+          "type": "assumption",
+          "ref": "Replace with a cited line or an owner answer"
+        }
+      ],
+      "limits": "REPLACE"
+    }
+  ],
+  "threats": [
+    {
+      "id": "T-1",
+      "title": "REPLACE",
+      "category": "spoofing",
+      "cwe": [],
+      "targets": [
+        "E-1"
+      ],
+      "assets": [
+        "A-1"
+      ],
+      "scenario": "REPLACE",
+      "steps": [],
+      "likelihood": "medium",
+      "impact": "high",
+      "rating_reason": "REPLACE",
+      "status": "open",
+      "mitigations": [
+        "M-1"
+      ],
+      "residual": "REPLACE",
+      "owner": "unassigned",
+      "next_step": "REPLACE",
+      "review_by": "2026-04-01",
+      "findings": [],
+      "sources": [
+        {
+          "type": "assumption",
+          "ref": "Replace with a cited line or an owner answer"
+        }
+      ]
+    }
+  ],
+  "conditions": [
+    {
+      "id": "C-1",
+      "statement": "REPLACE",
+      "claims": [
+        {
+          "environment": "production",
+          "stance": "unknown",
+          "sources": [
+            {
+              "type": "assumption",
+              "ref": "Replace with a cited line or an owner answer"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "disagreements": [
+    {
+      "id": "X-1",
+      "question": "REPLACE",
+      "positions": [
+        {
+          "claim": "REPLACE",
+          "sources": [
+            {
+              "type": "assumption",
+              "ref": "Replace with a cited line or an owner answer"
+            }
+          ]
+        },
+        {
+          "claim": "REPLACE",
+          "sources": [
+            {
+              "type": "assumption",
+              "ref": "Replace with a cited line or an owner answer"
+            }
+          ]
+        }
+      ],
+      "treated_as": "REPLACE with the less safe reading",
+      "owner": "REPLACE"
+    }
+  ],
+  "dismissed": [
+    {
+      "targets": [
+        "D-1"
+      ],
+      "categories": [
+        "tampering"
+      ],
+      "reason": "REPLACE",
+      "sources": [
+        {
+          "type": "assumption",
+          "ref": "Replace with a cited line or an owner answer"
+        }
+      ]
+    }
+  ],
+  "retired": [],
+  "revisions": [
+    {
+      "date": "2026-01-01",
+      "commit": "REPLACE",
+      "summary": "First model"
+    }
+  ]
+}

@@ -1,0 +1,1339 @@
+{
+  "schema": 1,
+  "project": "Orders API (synthetic example)",
+  "scope": "The orders service, its database and its link to the payment provider. The shop front end and the provider's own systems are outside.",
+  "scope_paths": [
+    "."
+  ],
+  "method": "STRIDE per element",
+  "reviewed_on": "2026-12-30",
+  "commit": "example-base",
+  "environments": [
+    {
+      "name": "production",
+      "description": "Live service, deploy/production.toml"
+    },
+    {
+      "name": "staging",
+      "description": "Test service, deploy/staging.toml"
+    }
+  ],
+  "sources_read": [
+    {
+      "path": "README.md",
+      "read": "all"
+    },
+    {
+      "path": "orders",
+      "read": "all",
+      "count": 4
+    },
+    {
+      "path": "deploy",
+      "read": [
+        "production.toml",
+        "staging.toml"
+      ],
+      "count": 2
+    },
+    "tests/test_routes.py",
+    "Outside the project: owner interview, 2026-12-28"
+  ],
+  "not_read": [
+    {
+      "what": "Values of DATABASE_URL, PAYMENTS_KEY and WEBHOOK_KEY",
+      "why": "Secrets are never opened",
+      "consequence": "Staging could share production credentials, which would raise every staging risk"
+    }
+  ],
+  "not_found": [
+    {
+      "looked_for": "A second sign-in factor for support staff",
+      "searched": "orders/ and the owner interview"
+    },
+    {
+      "looked_for": "A log of who read which order",
+      "searched": "orders/ and deploy/"
+    }
+  ],
+  "assets": [
+    {
+      "id": "A-1",
+      "name": "Customer orders and email addresses",
+      "sensitivity": "high",
+      "owner": "Orders team",
+      "why": "Personal data of every customer",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/db.py",
+          "line": 33,
+          "text": "cursor.execute(\"SELECT o.* FROM orders o JOIN customers c ON c.id = o.customer_id \"\n\"WHERE c.email LIKE '%\" + email + \"%'\")"
+        },
+        {
+          "type": "owner",
+          "ref": "Interview question 3, what matters",
+          "date": "2026-12-28",
+          "basis": "confirmed"
+        }
+      ]
+    },
+    {
+      "id": "A-2",
+      "name": "Payment status of an order",
+      "sensitivity": "high",
+      "owner": "Finance",
+      "why": "Goods ship when an order is marked paid",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/db.py",
+          "line": 39,
+          "text": "_run(\"UPDATE orders SET paid = true WHERE id = %s\", (order_id,))"
+        },
+        {
+          "type": "owner",
+          "ref": "Interview question 3, what matters",
+          "date": "2026-12-28",
+          "basis": "confirmed"
+        }
+      ]
+    },
+    {
+      "id": "A-3",
+      "name": "Sessions",
+      "sensitivity": "high",
+      "owner": "Orders team",
+      "why": "A session token acts as its user",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/db.py",
+          "line": 27,
+          "text": "rows = _run(\"SELECT user_id, role, expires_at < now() AS expired FROM sessions WHERE token = %s\", (token,))"
+        }
+      ]
+    },
+    {
+      "id": "A-4",
+      "name": "Provider and webhook keys",
+      "sensitivity": "high",
+      "owner": "Platform team",
+      "why": "They allow charges and forged payment events",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/payments.py",
+          "line": 13,
+          "text": "headers={\"Authorization\": \"Bearer \" + os.environ[\"PAYMENTS_KEY\"]})"
+        },
+        {
+          "type": "code",
+          "path": "orders/payments.py",
+          "line": 18,
+          "text": "expected = hmac.new(os.environ[\"WEBHOOK_KEY\"].encode(), payload, hashlib.sha256).hexdigest()"
+        }
+      ]
+    }
+  ],
+  "zones": [
+    {
+      "id": "Z-1",
+      "name": "Internet",
+      "controlled_by": "Nobody we trust",
+      "sources": [
+        {
+          "type": "config",
+          "path": "deploy/production.toml",
+          "line": 3,
+          "text": "public = true"
+        }
+      ]
+    },
+    {
+      "id": "Z-2",
+      "name": "Application",
+      "controlled_by": "Orders team",
+      "sources": [
+        {
+          "type": "config",
+          "path": "deploy/production.toml",
+          "line": 2,
+          "text": "name = \"orders-api\""
+        }
+      ]
+    },
+    {
+      "id": "Z-3",
+      "name": "Private data network",
+      "controlled_by": "Platform team",
+      "sources": [
+        {
+          "type": "config",
+          "path": "deploy/production.toml",
+          "line": 8,
+          "text": "network = \"private\""
+        }
+      ]
+    },
+    {
+      "id": "Z-4",
+      "name": "Payment provider",
+      "controlled_by": "Outside company",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/payments.py",
+          "line": 8,
+          "text": "API = \"https://api.payments.example/v1/charges\""
+        }
+      ]
+    }
+  ],
+  "actors": [
+    {
+      "id": "P-1",
+      "name": "Customer",
+      "trust": "authenticated",
+      "zone": "Z-1",
+      "description": "Anyone can register, so a customer may be hostile",
+      "sources": [
+        {
+          "type": "owner",
+          "ref": "Interview question 2, trust",
+          "date": "2026-12-28",
+          "basis": "confirmed"
+        }
+      ]
+    },
+    {
+      "id": "P-2",
+      "name": "Support staff",
+      "trust": "privileged",
+      "zone": "Z-1",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/app.py",
+          "line": 32,
+          "text": "@app.get(\"/admin/orders\")\n@role_required(\"support\")\ndef list_orders():"
+        },
+        {
+          "type": "owner",
+          "ref": "Interview question 2, trust",
+          "date": "2026-12-28",
+          "basis": "confirmed"
+        }
+      ]
+    },
+    {
+      "id": "P-3",
+      "name": "Anonymous visitor",
+      "trust": "untrusted",
+      "zone": "Z-1",
+      "sources": [
+        {
+          "type": "config",
+          "path": "deploy/production.toml",
+          "line": 3,
+          "text": "public = true"
+        }
+      ]
+    }
+  ],
+  "components": [
+    {
+      "id": "K-1",
+      "name": "Orders API",
+      "type": "process",
+      "zone": "Z-2",
+      "paths": [
+        "orders",
+        "deploy"
+      ],
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/app.py",
+          "line": 7,
+          "text": "app = Flask(__name__)"
+        }
+      ]
+    },
+    {
+      "id": "K-2",
+      "name": "Orders database",
+      "type": "store",
+      "zone": "Z-3",
+      "paths": [],
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/db.py",
+          "line": 7,
+          "text": "conn = psycopg2.connect(os.environ[\"DATABASE_URL\"], cursor_factory=psycopg2.extras.RealDictCursor)"
+        },
+        {
+          "type": "config",
+          "path": "deploy/production.toml",
+          "line": 7,
+          "text": "name = \"orders-db\"\nnetwork = \"private\"\nallowed_clients = [\"orders-api\"]"
+        }
+      ]
+    },
+    {
+      "id": "K-3",
+      "name": "Payment provider",
+      "type": "external",
+      "zone": "Z-4",
+      "paths": [],
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/payments.py",
+          "line": 8,
+          "text": "API = \"https://api.payments.example/v1/charges\""
+        }
+      ]
+    }
+  ],
+  "entry_points": [
+    {
+      "id": "E-1",
+      "name": "POST /orders",
+      "component": "K-1",
+      "actors": [
+        "P-1"
+      ],
+      "authentication": "Session cookie",
+      "reach": {
+        "production": "internet",
+        "staging": "internet"
+      },
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/app.py",
+          "line": 10,
+          "text": "@app.post(\"/orders\")\n@login_required\n@limiter.limit(\"20/minute\")"
+        }
+      ]
+    },
+    {
+      "id": "E-2",
+      "name": "GET /orders/{id}",
+      "component": "K-1",
+      "actors": [
+        "P-1"
+      ],
+      "authentication": "Session cookie, then an ownership check",
+      "reach": {
+        "production": "internet",
+        "staging": "internet"
+      },
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/app.py",
+          "line": 23,
+          "text": "@app.get(\"/orders/<int:order_id>\")\n@login_required\ndef read_order(order_id):"
+        }
+      ]
+    },
+    {
+      "id": "E-3",
+      "name": "GET /admin/orders",
+      "component": "K-1",
+      "actors": [
+        "P-2"
+      ],
+      "authentication": "Session cookie with the support role",
+      "reach": {
+        "production": "internet",
+        "staging": "internet"
+      },
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/app.py",
+          "line": 32,
+          "text": "@app.get(\"/admin/orders\")\n@role_required(\"support\")\ndef list_orders():"
+        }
+      ]
+    },
+    {
+      "id": "E-4",
+      "name": "POST /webhooks/payment",
+      "component": "K-1",
+      "actors": [
+        "K-3",
+        "P-3"
+      ],
+      "authentication": "Signature over the body",
+      "reach": {
+        "production": "internet",
+        "staging": "internet"
+      },
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/app.py",
+          "line": 38,
+          "text": "@app.post(\"/webhooks/payment\")\ndef payment_webhook():\nif not payments.signature_is_valid(request.headers, request.get_data()):"
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "id": "B-1",
+      "name": "Public edge",
+      "between": [
+        "Z-1",
+        "Z-2"
+      ],
+      "enforcement": [
+        "M-1",
+        "M-3",
+        "M-4",
+        "M-5"
+      ],
+      "sources": [
+        {
+          "type": "config",
+          "path": "deploy/production.toml",
+          "line": 3,
+          "text": "public = true\nforce_https = true"
+        }
+      ]
+    },
+    {
+      "id": "B-2",
+      "name": "Database network",
+      "between": [
+        "Z-2",
+        "Z-3"
+      ],
+      "enforcement": [
+        "M-7"
+      ],
+      "sources": [
+        {
+          "type": "config",
+          "path": "deploy/production.toml",
+          "line": 8,
+          "text": "network = \"private\"\nallowed_clients = [\"orders-api\"]"
+        }
+      ]
+    },
+    {
+      "id": "B-3",
+      "name": "Payment provider link",
+      "between": [
+        "Z-2",
+        "Z-4"
+      ],
+      "enforcement": [
+        "M-2",
+        "M-6"
+      ],
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/payments.py",
+          "line": 8,
+          "text": "API = \"https://api.payments.example/v1/charges\""
+        }
+      ]
+    }
+  ],
+  "flows": [
+    {
+      "id": "D-1",
+      "name": "Customer places and reads orders",
+      "from": "P-1",
+      "to": "K-1",
+      "assets": [
+        "A-1",
+        "A-3"
+      ],
+      "protocol": "HTTPS",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/app.py",
+          "line": 10,
+          "text": "@app.post(\"/orders\")\n@login_required\n@limiter.limit(\"20/minute\")"
+        },
+        {
+          "type": "code",
+          "path": "orders/app.py",
+          "line": 23,
+          "text": "@app.get(\"/orders/<int:order_id>\")\n@login_required\ndef read_order(order_id):"
+        }
+      ]
+    },
+    {
+      "id": "D-2",
+      "name": "Support searches orders",
+      "from": "P-2",
+      "to": "K-1",
+      "assets": [
+        "A-1",
+        "A-3"
+      ],
+      "protocol": "HTTPS",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/app.py",
+          "line": 32,
+          "text": "@app.get(\"/admin/orders\")\n@role_required(\"support\")\ndef list_orders():"
+        }
+      ]
+    },
+    {
+      "id": "D-3",
+      "name": "API reads and writes the database",
+      "from": "K-1",
+      "to": "K-2",
+      "assets": [
+        "A-1",
+        "A-2",
+        "A-3"
+      ],
+      "protocol": "PostgreSQL",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/db.py",
+          "line": 7,
+          "text": "conn = psycopg2.connect(os.environ[\"DATABASE_URL\"], cursor_factory=psycopg2.extras.RealDictCursor)"
+        }
+      ]
+    },
+    {
+      "id": "D-4",
+      "name": "API requests a charge",
+      "from": "K-1",
+      "to": "K-3",
+      "assets": [
+        "A-4"
+      ],
+      "protocol": "HTTPS",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/payments.py",
+          "line": 12,
+          "text": "response = requests.post(API, timeout=5, json={\"reference\": order_id, \"method\": payment_method},"
+        }
+      ]
+    },
+    {
+      "id": "D-5",
+      "name": "Provider reports a payment",
+      "from": "K-3",
+      "to": "K-1",
+      "assets": [
+        "A-2"
+      ],
+      "protocol": "HTTPS",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/app.py",
+          "line": 38,
+          "text": "@app.post(\"/webhooks/payment\")\ndef payment_webhook():\nif not payments.signature_is_valid(request.headers, request.get_data()):"
+        }
+      ]
+    }
+  ],
+  "mitigations": [
+    {
+      "id": "M-1",
+      "name": "Ownership check on order reads",
+      "state": "verified",
+      "owner": "Orders team",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/app.py",
+          "line": 27,
+          "text": "if order is None or order[\"customer_id\"] != g.user_id:\nabort(404)"
+        }
+      ],
+      "verification": [
+        {
+          "type": "code",
+          "path": "tests/test_routes.py",
+          "line": 4,
+          "text": "def test_customer_cannot_read_another_customers_order(client, other_order):\nassert client.get(\"/orders/%d\" % other_order).status_code == 404"
+        }
+      ],
+      "limits": "Written inside one route. A new route does not inherit it."
+    },
+    {
+      "id": "M-2",
+      "name": "Webhook signature check",
+      "state": "verified",
+      "owner": "Orders team",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/app.py",
+          "line": 40,
+          "text": "if not payments.signature_is_valid(request.headers, request.get_data()):\nabort(401)"
+        },
+        {
+          "type": "code",
+          "path": "orders/payments.py",
+          "line": 19,
+          "text": "return hmac.compare_digest(expected, headers.get(\"X-Signature\", \"\"))"
+        }
+      ],
+      "verification": [
+        {
+          "type": "code",
+          "path": "tests/test_routes.py",
+          "line": 8,
+          "text": "def test_webhook_rejects_bad_signature(client):\nreply = client.post(\"/webhooks/payment\", data=b\"{}\", headers={\"X-Signature\": \"wrong\"})\nassert reply.status_code == 401"
+        },
+        {
+          "type": "test_run",
+          "ref": "Synthetic record for this example: python -m pytest tests/test_routes.py, pasted by the owner",
+          "date": "2026-12-29",
+          "commit": "example-base",
+          "result": "passed"
+        }
+      ],
+      "limits": "Proves who sent an event, not what it means."
+    },
+    {
+      "id": "M-3",
+      "name": "Support role check",
+      "state": "verified",
+      "owner": "Orders team",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/app.py",
+          "line": 33,
+          "text": "@role_required(\"support\")\ndef list_orders():"
+        },
+        {
+          "type": "code",
+          "path": "orders/auth.py",
+          "line": 28,
+          "text": "if g.role != role:\nabort(403)"
+        }
+      ],
+      "verification": [
+        {
+          "type": "code",
+          "path": "tests/test_routes.py",
+          "line": 13,
+          "text": "def test_customer_cannot_open_admin_list(client):\nassert client.get(\"/admin/orders\").status_code == 403"
+        }
+      ]
+    },
+    {
+      "id": "M-4",
+      "name": "Expiring sessions over HTTPS",
+      "state": "implemented",
+      "owner": "Orders team",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/auth.py",
+          "line": 16,
+          "text": "if session is None or session[\"expired\"]:\nabort(401)"
+        },
+        {
+          "type": "config",
+          "path": "deploy/production.toml",
+          "line": 4,
+          "text": "force_https = true"
+        }
+      ],
+      "limits": "Cookie flags are set where sessions are created, outside the code read."
+    },
+    {
+      "id": "M-5",
+      "name": "Order rate limit",
+      "state": "implemented",
+      "owner": "Orders team",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/app.py",
+          "line": 12,
+          "text": "@limiter.limit(\"20/minute\")\ndef create_order():"
+        }
+      ],
+      "limits": "Covers POST /orders only."
+    },
+    {
+      "id": "M-6",
+      "name": "Timeout on provider calls",
+      "state": "implemented",
+      "owner": "Orders team",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/payments.py",
+          "line": 12,
+          "text": "response = requests.post(API, timeout=5, json={\"reference\": order_id, \"method\": payment_method},"
+        }
+      ]
+    },
+    {
+      "id": "M-7",
+      "name": "Private database network with a client list",
+      "state": "implemented",
+      "owner": "Platform team",
+      "sources": [
+        {
+          "type": "config",
+          "path": "deploy/production.toml",
+          "line": 8,
+          "text": "network = \"private\"\nallowed_clients = [\"orders-api\"]"
+        }
+      ],
+      "limits": "Production only."
+    },
+    {
+      "id": "M-8",
+      "name": "Bound parameters in the admin search",
+      "state": "planned",
+      "owner": "Orders team",
+      "sources": [
+        {
+          "type": "assumption",
+          "ref": "Proposed by this model, not agreed yet"
+        }
+      ]
+    }
+  ],
+  "threats": [
+    {
+      "id": "T-1",
+      "title": "Admin search text can change the database query",
+      "category": "tampering",
+      "targets": [
+        "E-3",
+        "K-2"
+      ],
+      "assets": [
+        "A-1",
+        "A-2",
+        "A-3"
+      ],
+      "scenario": "The email filter is joined into the SQL text. Anyone holding a support session can read or alter any table the service can reach.",
+      "likelihood": "medium",
+      "impact": "high",
+      "rating_reason": "Needs a support session, but reaches every table.",
+      "status": "open",
+      "mitigations": [
+        "M-8"
+      ],
+      "residual": "The whole weakness remains.",
+      "owner": "Orders team",
+      "next_step": "Bind the filter as a parameter and add a test",
+      "review_by": "2027-01-15",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/db.py",
+          "line": 34,
+          "text": "\"WHERE c.email LIKE '%\" + email + \"%'\")"
+        }
+      ],
+      "cwe": [
+        "CWE-89"
+      ],
+      "findings": [
+        "F-1"
+      ]
+    },
+    {
+      "id": "T-2",
+      "title": "A customer reads another customer's order",
+      "category": "information_disclosure",
+      "targets": [
+        "E-2"
+      ],
+      "assets": [
+        "A-1"
+      ],
+      "scenario": "Order numbers are whole numbers, so a signed-in customer can try other numbers.",
+      "likelihood": "high",
+      "impact": "high",
+      "rating_reason": "Easy to try and exposes personal data.",
+      "status": "mitigated",
+      "mitigations": [
+        "M-1"
+      ],
+      "residual": "New routes must repeat the check by hand.",
+      "owner": "Orders team",
+      "next_step": "Move the check into the query",
+      "review_by": "2027-03-30",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/app.py",
+          "line": 23,
+          "text": "@app.get(\"/orders/<int:order_id>\")\n@login_required\ndef read_order(order_id):"
+        },
+        {
+          "type": "code",
+          "path": "orders/app.py",
+          "line": 27,
+          "text": "if order is None or order[\"customer_id\"] != g.user_id:\nabort(404)"
+        }
+      ],
+      "cwe": [
+        "CWE-639"
+      ]
+    },
+    {
+      "id": "T-3",
+      "title": "A forged payment event marks an order as paid",
+      "category": "spoofing",
+      "targets": [
+        "E-4",
+        "K-3"
+      ],
+      "assets": [
+        "A-2"
+      ],
+      "scenario": "The webhook is public. Without a sender check anyone could report a payment.",
+      "likelihood": "high",
+      "impact": "high",
+      "rating_reason": "Public route, and goods ship on the result.",
+      "status": "mitigated",
+      "mitigations": [
+        "M-2"
+      ],
+      "residual": "Depends on the webhook key staying secret.",
+      "owner": "Orders team",
+      "next_step": "Agree how the key is rotated",
+      "review_by": "2027-03-30",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/app.py",
+          "line": 38,
+          "text": "@app.post(\"/webhooks/payment\")\ndef payment_webhook():\nif not payments.signature_is_valid(request.headers, request.get_data()):"
+        }
+      ],
+      "cwe": [
+        "CWE-347"
+      ]
+    },
+    {
+      "id": "T-4",
+      "title": "Any signed event marks an order as paid",
+      "category": "tampering",
+      "targets": [
+        "E-4",
+        "D-5"
+      ],
+      "assets": [
+        "A-2"
+      ],
+      "scenario": "The handler does not look at the type of event or the amount. A signed failure or refund event would also mark the order paid.",
+      "likelihood": "medium",
+      "impact": "high",
+      "rating_reason": "Depends on which events the provider sends, which was not confirmed.",
+      "status": "open",
+      "mitigations": [],
+      "residual": "The whole weakness remains.",
+      "owner": "Finance and Orders team",
+      "next_step": "List the subscribed events and check type and amount",
+      "review_by": "2027-01-15",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/app.py",
+          "line": 42,
+          "text": "event = request.get_json()\ndb.mark_paid(event[\"order_id\"])"
+        }
+      ],
+      "cwe": [
+        "CWE-345"
+      ]
+    },
+    {
+      "id": "T-5",
+      "title": "A customer opens the admin list",
+      "category": "elevation_of_privilege",
+      "targets": [
+        "E-3"
+      ],
+      "assets": [
+        "A-1"
+      ],
+      "scenario": "A normal session is used on the admin route.",
+      "likelihood": "medium",
+      "impact": "high",
+      "rating_reason": "Simple request, exposes all orders.",
+      "status": "mitigated",
+      "mitigations": [
+        "M-3"
+      ],
+      "residual": "One role covers all support staff.",
+      "owner": "Orders team",
+      "next_step": "Review the list of support users",
+      "review_by": "2027-03-30",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/app.py",
+          "line": 32,
+          "text": "@app.get(\"/admin/orders\")\n@role_required(\"support\")\ndef list_orders():"
+        }
+      ],
+      "cwe": [
+        "CWE-862"
+      ]
+    },
+    {
+      "id": "T-6",
+      "title": "A stolen session cookie is used by someone else",
+      "category": "spoofing",
+      "targets": [
+        "P-1"
+      ],
+      "assets": [
+        "A-3",
+        "A-1"
+      ],
+      "scenario": "A copied cookie works from any device until it expires.",
+      "likelihood": "medium",
+      "impact": "high",
+      "rating_reason": "Common attack, full account access.",
+      "status": "partial",
+      "mitigations": [
+        "M-4"
+      ],
+      "residual": "Cookie flags and session length were not in the code read.",
+      "owner": "Orders team",
+      "next_step": "Read the sign-in service and cite its cookie settings",
+      "review_by": "2027-02-15",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/auth.py",
+          "line": 15,
+          "text": "session = db.get_session(request.cookies.get(\"session\", \"\"))"
+        }
+      ],
+      "cwe": [
+        "CWE-613"
+      ]
+    },
+    {
+      "id": "T-7",
+      "title": "Requests exhaust the service",
+      "category": "denial_of_service",
+      "targets": [
+        "E-1",
+        "E-2",
+        "E-4",
+        "K-2",
+        "D-3"
+      ],
+      "assets": [
+        "A-1"
+      ],
+      "scenario": "Only order creation is limited. Other routes reach the database without a limit.",
+      "likelihood": "medium",
+      "impact": "medium",
+      "rating_reason": "Easy to try, recoverable.",
+      "status": "partial",
+      "mitigations": [
+        "M-5"
+      ],
+      "residual": "Read, admin and webhook routes have no limit.",
+      "owner": "Orders team",
+      "next_step": "Set a default limit for every route",
+      "review_by": "2027-02-15",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/app.py",
+          "line": 12,
+          "text": "@limiter.limit(\"20/minute\")\ndef create_order():"
+        }
+      ],
+      "cwe": [
+        "CWE-770"
+      ]
+    },
+    {
+      "id": "T-8",
+      "title": "Nobody can tell which orders support staff read",
+      "category": "repudiation",
+      "targets": [
+        "P-2",
+        "K-1",
+        "K-2"
+      ],
+      "assets": [
+        "A-1"
+      ],
+      "scenario": "Order reads leave no record that names the reader.",
+      "likelihood": "medium",
+      "impact": "medium",
+      "rating_reason": "Misuse by staff could not be investigated.",
+      "status": "open",
+      "mitigations": [],
+      "residual": "No record exists in the sources read.",
+      "owner": "Orders team",
+      "next_step": "Log user, route and order numbers for admin reads",
+      "review_by": "2027-02-15",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/app.py",
+          "line": 32,
+          "text": "@app.get(\"/admin/orders\")\n@role_required(\"support\")\ndef list_orders():"
+        }
+      ],
+      "cwe": [
+        "CWE-778"
+      ]
+    },
+    {
+      "id": "T-9",
+      "title": "A failed charge leaves an unpaid order behind",
+      "category": "denial_of_service",
+      "targets": [
+        "D-4"
+      ],
+      "assets": [
+        "A-2"
+      ],
+      "scenario": "The order is saved before the charge. If the provider is down the customer sees an error, tries again and creates a second order.",
+      "likelihood": "medium",
+      "impact": "low",
+      "rating_reason": "Happens in outages, fixed by hand.",
+      "status": "partial",
+      "mitigations": [
+        "M-6"
+      ],
+      "residual": "The timeout limits waiting. It does not remove the unpaid order.",
+      "owner": "Orders team",
+      "next_step": "Reuse the unpaid order on retry",
+      "review_by": "2027-03-30",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/app.py",
+          "line": 18,
+          "text": "order_id = db.insert_order(g.user_id, body[\"sku\"], quantity)\npayments.charge(order_id, body[\"payment_method\"])"
+        }
+      ]
+    },
+    {
+      "id": "T-10",
+      "title": "A support account is taken over",
+      "category": "spoofing",
+      "targets": [
+        "P-2"
+      ],
+      "assets": [
+        "A-1",
+        "A-3"
+      ],
+      "scenario": "Support staff use the same session as customers, and no second factor was found in the sources read.",
+      "likelihood": "medium",
+      "impact": "high",
+      "rating_reason": "One password opens every order.",
+      "status": "open",
+      "mitigations": [],
+      "residual": "The whole weakness remains.",
+      "owner": "Orders team",
+      "next_step": "Ask the sign-in owner whether a second factor exists",
+      "review_by": "2027-01-15",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/app.py",
+          "line": 32,
+          "text": "@app.get(\"/admin/orders\")\n@role_required(\"support\")\ndef list_orders():"
+        },
+        {
+          "type": "owner",
+          "ref": "Interview question 2, trust",
+          "date": "2026-12-28",
+          "basis": "confirmed"
+        }
+      ],
+      "cwe": [
+        "CWE-308"
+      ]
+    },
+    {
+      "id": "T-11",
+      "title": "The database is reached from outside the service",
+      "category": "information_disclosure",
+      "targets": [
+        "K-2",
+        "D-3"
+      ],
+      "assets": [
+        "A-1",
+        "A-2",
+        "A-3"
+      ],
+      "scenario": "Someone connects to the database directly and skips every check in the API.",
+      "likelihood": "medium",
+      "impact": "high",
+      "rating_reason": "Production limits clients. Staging has no database setting in the sources read, so its reach is unknown and low likelihood cannot be claimed.",
+      "status": "partial",
+      "mitigations": [
+        "M-7"
+      ],
+      "residual": "Staging is unsettled.",
+      "owner": "Platform team",
+      "next_step": "Add the database section to the staging file",
+      "review_by": "2027-02-15",
+      "sources": [
+        {
+          "type": "config",
+          "path": "deploy/production.toml",
+          "line": 8,
+          "text": "network = \"private\"\nallowed_clients = [\"orders-api\"]"
+        }
+      ],
+      "cwe": [
+        "CWE-668"
+      ],
+      "findings": [
+        "F-2"
+      ]
+    }
+  ],
+  "conditions": [
+    {
+      "id": "C-1",
+      "statement": "The admin route can be reached from the internet",
+      "claims": [
+        {
+          "environment": "production",
+          "stance": "met",
+          "sources": [
+            {
+              "type": "config",
+              "path": "deploy/production.toml",
+              "line": 3,
+              "text": "public = true"
+            }
+          ]
+        },
+        {
+          "environment": "staging",
+          "stance": "met",
+          "sources": [
+            {
+              "type": "config",
+              "path": "deploy/staging.toml",
+              "line": 3,
+              "text": "public = true"
+            }
+          ]
+        }
+      ],
+      "targets": [
+        "E-3"
+      ]
+    },
+    {
+      "id": "C-2",
+      "statement": "The database accepts connections from outside the service",
+      "claims": [
+        {
+          "environment": "production",
+          "stance": "not_met",
+          "sources": [
+            {
+              "type": "config",
+              "path": "deploy/production.toml",
+              "line": 8,
+              "text": "network = \"private\"\nallowed_clients = [\"orders-api\"]"
+            }
+          ]
+        },
+        {
+          "environment": "staging",
+          "stance": "unknown",
+          "sources": [
+            {
+              "type": "owner",
+              "ref": "Interview question 1, reach: staging database unknown",
+              "date": "2026-12-28",
+              "basis": "confirmed"
+            }
+          ]
+        }
+      ],
+      "targets": [
+        "K-2"
+      ]
+    }
+  ],
+  "disagreements": [
+    {
+      "id": "X-1",
+      "question": "Who can reach staging?",
+      "positions": [
+        {
+          "claim": "Only people on the office network",
+          "sources": [
+            {
+              "type": "owner",
+              "ref": "Staging handover note, reach. Not asked again in the interview",
+              "date": "2026-09-15",
+              "basis": "inherited"
+            }
+          ]
+        },
+        {
+          "claim": "Everyone, it is marked public",
+          "sources": [
+            {
+              "type": "config",
+              "path": "deploy/staging.toml",
+              "line": 3,
+              "text": "public = true"
+            }
+          ]
+        }
+      ],
+      "treated_as": "Reachable from the internet, the less safe reading",
+      "owner": "Platform team"
+    }
+  ],
+  "dismissed": [
+    {
+      "targets": [
+        "D-1",
+        "D-2"
+      ],
+      "categories": [
+        "tampering",
+        "information_disclosure"
+      ],
+      "reason": "The service forces HTTPS at the public edge.",
+      "sources": [
+        {
+          "type": "config",
+          "path": "deploy/production.toml",
+          "line": 4,
+          "text": "force_https = true"
+        },
+        {
+          "type": "config",
+          "path": "deploy/staging.toml",
+          "line": 4,
+          "text": "force_https = true"
+        }
+      ]
+    },
+    {
+      "targets": [
+        "D-4",
+        "D-5"
+      ],
+      "categories": [
+        "tampering",
+        "information_disclosure"
+      ],
+      "reason": "The provider address uses HTTPS with certificate checks left on, and events are signed. T-4 covers what a signed event may do.",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/payments.py",
+          "line": 8,
+          "text": "API = \"https://api.payments.example/v1/charges\""
+        },
+        {
+          "type": "code",
+          "path": "orders/payments.py",
+          "line": 12,
+          "text": "response = requests.post(API, timeout=5, json={\"reference\": order_id, \"method\": payment_method},"
+        }
+      ]
+    },
+    {
+      "targets": [
+        "D-1",
+        "D-2",
+        "D-5"
+      ],
+      "categories": [
+        "denial_of_service"
+      ],
+      "reason": "Covered at the entry points by T-7.",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/app.py",
+          "line": 12,
+          "text": "@limiter.limit(\"20/minute\")\ndef create_order():"
+        }
+      ]
+    },
+    {
+      "targets": [
+        "D-3"
+      ],
+      "categories": [
+        "tampering"
+      ],
+      "reason": "The network path is private. T-1 covers changed queries.",
+      "sources": [
+        {
+          "type": "config",
+          "path": "deploy/production.toml",
+          "line": 8,
+          "text": "network = \"private\"\nallowed_clients = [\"orders-api\"]"
+        }
+      ]
+    },
+    {
+      "targets": [
+        "P-1",
+        "K-3"
+      ],
+      "categories": [
+        "repudiation"
+      ],
+      "reason": "Orders carry the customer number, and the provider keeps its own payment record.",
+      "sources": [
+        {
+          "type": "code",
+          "path": "orders/db.py",
+          "line": 17,
+          "text": "return _run(\"INSERT INTO orders (customer_id, sku, quantity) VALUES (%s, %s, %s) RETURNING id\",\n(customer_id, sku, quantity))[0][\"id\"]"
+        },
+        {
+          "type": "owner",
+          "ref": "Interview question 2, trust",
+          "date": "2026-12-28",
+          "basis": "confirmed"
+        }
+      ]
+    }
+  ],
+  "retired": [],
+  "revisions": [
+    {
+      "date": "2026-12-30",
+      "commit": "example-base",
+      "summary": "First model"
+    }
+  ]
+}

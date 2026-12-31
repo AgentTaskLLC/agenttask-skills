@@ -1,0 +1,9 @@
+[service]
+name = "orders-api"
+public = true
+force_https = true
+
+[database]
+name = "orders-db"
+network = "private"
+allowed_clients = ["orders-api"]

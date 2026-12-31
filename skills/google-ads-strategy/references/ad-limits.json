@@ -1,0 +1,19 @@
+{
+  "when_to_read": "Check a draft Search ad or update local estimates before production.",
+  "basis": "Commonly published Google Ads limits for responsive search ads and assets, written down from general knowledge on 2026-12-30 and not looked up again since.",
+  "before_use": "Platforms change limits without notice: check the current platform documentation, or let the ad editor's own counter decide.",
+  "headline": {"max": 30, "at_least": 3, "at_most": 15, "aim_for": 8},
+  "description": {"max": 90, "at_least": 2, "at_most": 4, "aim_for": 3},
+  "path": {"max": 15, "at_most": 2},
+  "sitelink_text": {"max": 25},
+  "sitelink_description": {"max": 35},
+  "callout": {"max": 25},
+  "snippet_value": {"max": 25},
+  "keyword": {"max": 80, "max_words": 10},
+  "house_rules": {
+    "note": "These are this skill's own cautious planning rules, not platform rules.",
+    "conversions_before_target_bidding": 30,
+    "conversions_before_broad_match": 30,
+    "keywords_per_group": 20
+  }
+}

@@ -1,0 +1,333 @@
+{
+  "schema": "agenttask-security-review/1",
+  "decision": "incomplete",
+  "stage": "reviewed",
+  "outstanding": [
+    "the pattern pass has not been run. Use leads"
+  ],
+  "blocking": [],
+  "threshold": "high",
+  "run": {
+    "mode": "tree",
+    "revision": null,
+    "base": null,
+    "dirty": false,
+    "scope": [
+      "."
+    ],
+    "files": 7,
+    "lines": 161,
+    "defaults_used": [
+      "--threshold high",
+      "--include-existing false",
+      "--public false"
+    ],
+    "warnings": [
+      "Read as a plain folder, without a revision to pin the result to: there is no .git directly in the folder."
+    ],
+    "effort": "quick",
+    "include_existing": false,
+    "public": false,
+    "run_id": "5c9e38a3e31adaed62d72c0c6a37ed9673cb284fe8bcdced93ff14117bbd9b96"
+  },
+  "findings": [
+    {
+      "id": "F-2",
+      "kind": "weakness",
+      "title": "Admin search builds SQL from the email filter",
+      "claim": "The email filter is joined into the SQL text of the order search.",
+      "family": "injection",
+      "cwe": "CWE-89",
+      "file": "orders/db.py",
+      "line": 33,
+      "side": "head",
+      "symbol": "search_orders",
+      "evidence": [
+        {
+          "file": "orders/app.py",
+          "line": 35,
+          "note": "the filter comes from the request"
+        }
+      ],
+      "attacker": "privileged",
+      "route": "Send a filter that closes the quoted pattern and continues the statement.",
+      "preconditions": [
+        "The admin route can be reached from the internet",
+        "The database account can read more than orders"
+      ],
+      "impact": "Any table the account can read.",
+      "remedy": "Bind the pattern as a parameter.",
+      "origin": "existing",
+      "cvss": "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:N",
+      "score": 6.5,
+      "severity": "medium",
+      "proposer": "area-reviewer-1",
+      "status": "confirmed",
+      "votes": [
+        {
+          "reviewer": "challenger-1",
+          "method": "separate_reviewer",
+          "verdict": "upheld",
+          "reason": "The text reaches execute unbound.",
+          "checked": [
+            {
+              "file": "orders/db.py",
+              "line": 33,
+              "note": "read"
+            }
+          ],
+          "severity": null
+        }
+      ],
+      "cwe_name": "SQL injection",
+      "comment": "Admin search builds SQL from the email filter. The email filter is joined into the SQL text of the order search. Fix: Bind the pattern as a parameter.",
+      "fix": null,
+      "fingerprint": "1195a0f30ad39ec1918e121b94caad87"
+    },
+    {
+      "id": "F-1",
+      "kind": "weakness",
+      "title": "Webhook marks any order paid",
+      "claim": "The webhook marks the order as paid without looking at the event type or amount.",
+      "family": "input_validation",
+      "cwe": "CWE-345",
+      "file": "orders/app.py",
+      "line": 43,
+      "side": "head",
+      "symbol": "payment_webhook",
+      "evidence": [
+        {
+          "file": "orders/app.py",
+          "line": 42,
+          "note": "the event is read and only its order number is used"
+        }
+      ],
+      "attacker": "privileged",
+      "route": "Cause any signed event for an order, such as a refund.",
+      "preconditions": [
+        "The provider signs events other than completed payments"
+      ],
+      "impact": "Goods ship without payment.",
+      "remedy": "Check the event type and the amount before marking the order.",
+      "origin": "existing",
+      "cvss": "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:N/I:H/A:N",
+      "score": 4.9,
+      "severity": "medium",
+      "proposer": "area-reviewer-1",
+      "status": "confirmed",
+      "votes": [
+        {
+          "reviewer": "challenger-1",
+          "method": "separate_reviewer",
+          "verdict": "upheld",
+          "reason": "No branch looks at the event type.",
+          "checked": [
+            {
+              "file": "orders/app.py",
+              "line": 43,
+              "note": "read"
+            }
+          ],
+          "severity": null
+        }
+      ],
+      "cwe_name": "Insufficient verification of data authenticity",
+      "comment": "Webhook marks any order paid. The webhook marks the order as paid without looking at the event type or amount. Fix: Check the event type and the amount before marking the order.",
+      "fix": null,
+      "fingerprint": "a02a74847da1930523f1b5462df61e40"
+    }
+  ],
+  "suspected": [
+    {
+      "id": "F-3",
+      "kind": "weakness",
+      "title": "Order creation accepts cross-site requests",
+      "claim": "The route that creates orders checks the session and nothing that ties the request to the shop's own pages.",
+      "family": "browser",
+      "cwe": "CWE-352",
+      "file": "orders/app.py",
+      "line": 13,
+      "side": "head",
+      "symbol": "create_order",
+      "evidence": [
+        {
+          "file": "orders/app.py",
+          "line": 11,
+          "note": "the session is the only check"
+        }
+      ],
+      "attacker": "user",
+      "route": "Lure a signed-in customer to another site that posts an order.",
+      "preconditions": [
+        "The session cookie is sent on cross-site requests"
+      ],
+      "impact": "Unwanted orders.",
+      "remedy": "Require a request token or a strict cookie setting.",
+      "origin": "existing",
+      "cvss": "CVSS:3.1/AV:N/AC:L/PR:L/UI:R/S:U/C:N/I:L/A:N",
+      "score": 3.5,
+      "severity": "low",
+      "proposer": "area-reviewer-1",
+      "status": "suspected",
+      "votes": [
+        {
+          "reviewer": "challenger-1",
+          "method": "separate_reviewer",
+          "verdict": "unsure",
+          "reason": "Cookie settings are outside the code read.",
+          "checked": [
+            {
+              "file": "orders/app.py",
+              "line": 13,
+              "note": "read"
+            }
+          ],
+          "severity": null
+        }
+      ],
+      "cwe_name": "Cross-site request forgery",
+      "comment": "Order creation accepts cross-site requests. The route that creates orders checks the session and nothing that ties the request to the shop's own pages. Fix: Require a request token or a strict cookie setting.",
+      "fix": null,
+      "fingerprint": "1a4723c41236145604f8d833e372462a"
+    }
+  ],
+  "withheld": [],
+  "refuted": [
+    {
+      "id": "F-4",
+      "title": "Order read lacks an owner check",
+      "reason": "Line 27 compares the owner."
+    }
+  ],
+  "set_aside_as_existing": [],
+  "verification": {
+    "separate_reviewer": 4
+  },
+  "notes": [],
+  "coverage": {
+    "areas": [
+      {
+        "id": "A-1",
+        "path": "deploy, orders, tests",
+        "files": 7,
+        "lines": 161,
+        "reviewers": [
+          "area-reviewer-1"
+        ],
+        "not_read": [],
+        "unaccounted": []
+      }
+    ],
+    "families": {
+      "injection": {
+        "checked": [
+          "A-1"
+        ],
+        "not_applicable": [],
+        "not_checked": []
+      },
+      "authentication": {
+        "checked": [
+          "A-1"
+        ],
+        "not_applicable": [],
+        "not_checked": []
+      },
+      "access_control": {
+        "checked": [
+          "A-1"
+        ],
+        "not_applicable": [],
+        "not_checked": []
+      },
+      "ssrf": {
+        "checked": [
+          "A-1"
+        ],
+        "not_applicable": [],
+        "not_checked": []
+      },
+      "file_handling": {
+        "checked": [
+          "A-1"
+        ],
+        "not_applicable": [],
+        "not_checked": []
+      },
+      "deserialization": {
+        "checked": [
+          "A-1"
+        ],
+        "not_applicable": [],
+        "not_checked": []
+      },
+      "crypto": {
+        "checked": [
+          "A-1"
+        ],
+        "not_applicable": [],
+        "not_checked": []
+      },
+      "secrets": {
+        "checked": [
+          "A-1"
+        ],
+        "not_applicable": [],
+        "not_checked": []
+      },
+      "input_validation": {
+        "checked": [
+          "A-1"
+        ],
+        "not_applicable": [],
+        "not_checked": []
+      },
+      "browser": {
+        "checked": [
+          "A-1"
+        ],
+        "not_applicable": [],
+        "not_checked": []
+      },
+      "concurrency": {
+        "checked": [
+          "A-1"
+        ],
+        "not_applicable": [],
+        "not_checked": []
+      },
+      "dependencies": {
+        "checked": [
+          "A-1"
+        ],
+        "not_applicable": [],
+        "not_checked": []
+      },
+      "logging": {
+        "checked": [
+          "A-1"
+        ],
+        "not_applicable": [],
+        "not_checked": []
+      },
+      "configuration": {
+        "checked": [
+          "A-1"
+        ],
+        "not_applicable": [],
+        "not_checked": []
+      }
+    },
+    "skipped": {
+      "documentation": [
+        "README.md"
+      ]
+    }
+  },
+  "leads_searched": false,
+  "surface": null,
+  "earlier_findings": [],
+  "reviewer_notes": [],
+  "dismissed": [],
+  "steering_attempts": []
+}

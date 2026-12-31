@@ -1,0 +1,42 @@
+{
+  "when_to_read": "Seed candidate exclusions before launch or interpret flagged search terms.",
+  "note": "Starting lists only. A match means 'look at this search', never 'block it'. Edit freely. 'look_only' themes are never proposed for exclusion, only pointed out. 'not_when' lists wordings where the word usually means something else.",
+  "en": {
+    "job seekers": ["job", "jobs", "career", "careers", "salary", "salaries", "hiring", "vacancy", "vacancies", "internship", "apprenticeship"],
+    "learning or doing it themselves": ["course", "courses", "training", "tutorial", "tutorials", "class", "classes", "certification", "degree", "diy", "recipe", "recipes", "template", "templates", "how to", "how do"],
+    "looking for free": ["free", "open source", "crack", "torrent"],
+    "definitions": ["meaning", "definition", "what is", "wikipedia"],
+    "existing customers and support": ["login", "log in", "sign in", "password", "customer service", "helpline", "refund", "cancel"],
+    "second-hand": ["used", "second hand", "secondhand", "refurbished"],
+    "reviews and comparisons": ["review", "reviews", "trustpilot", "reddit", "forum", "complaints", "vs", "versus", "alternative", "alternatives"]
+  },
+  "es": {
+    "job seekers": ["empleo", "empleos", "trabajo", "trabajos", "sueldo", "vacante", "vacantes"],
+    "learning or doing it themselves": ["curso", "cursos", "tutorial", "receta", "recetas", "plantilla", "como hacer", "cómo hacer"],
+    "looking for free": ["gratis", "gratuito", "gratuita"],
+    "definitions": ["significado", "definición", "qué es", "que es"],
+    "existing customers and support": ["iniciar sesión", "contraseña", "atención al cliente", "reembolso"],
+    "second-hand": ["segunda mano", "usado", "usada"],
+    "reviews and comparisons": ["opiniones", "reseñas", "foro", "alternativa", "alternativas"]
+  },
+  "de": {
+    "job seekers": ["job", "jobs", "stellenangebote", "gehalt", "ausbildung", "praktikum"],
+    "learning or doing it themselves": ["kurs", "kurse", "anleitung", "rezept", "rezepte", "vorlage", "selber machen"],
+    "looking for free": ["kostenlos", "gratis", "umsonst"],
+    "definitions": ["bedeutung", "was ist"],
+    "existing customers and support": ["anmelden", "passwort", "kundenservice", "kündigen"],
+    "second-hand": ["gebraucht", "gebrauchte"],
+    "reviews and comparisons": ["bewertung", "bewertungen", "erfahrungen", "forum", "alternative", "alternativen"]
+  },
+  "fr": {
+    "job seekers": ["emploi", "emplois", "salaire", "stage", "recrutement"],
+    "learning or doing it themselves": ["cours", "formation", "tutoriel", "recette", "recettes", "modèle", "comment faire"],
+    "looking for free": ["gratuit", "gratuite", "gratuitement"],
+    "definitions": ["signification", "définition", "c'est quoi"],
+    "existing customers and support": ["connexion", "mot de passe", "service client", "remboursement"],
+    "second-hand": ["occasion", "seconde main"],
+    "reviews and comparisons": ["avis", "forum", "comparatif", "alternative", "alternatives"]
+  },
+  "look_only": ["reviews and comparisons"],
+  "not_when": ["gluten free", "dairy free", "sugar free", "nut free", "egg free", "lactose free", "alcohol free", "tax free", "duty free", "hands free", "free delivery", "free shipping", "free parking", "free quote", "free estimate", "free consultation", "free trial", "free returns", "first class"]
+}

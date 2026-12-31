@@ -1,0 +1,287 @@
+{
+  "when_to_read": "Use for a practice plan or as the shape of a single-market Search draft.",
+  "version": 1,
+  "mode": "practice",
+  "channel": "google-search",
+  "currency": "GBP",
+  "total_budget": "900",
+  "proof": [
+    "Price list on the order page",
+    "12 customer reviews supplied by the owner"
+  ],
+  "shared_negatives": [
+    {
+      "text": "jobs",
+      "match": "phrase",
+      "reason": "People looking for work",
+      "must_not_block": [
+        "birthday cake bristol"
+      ]
+    },
+    {
+      "text": "job",
+      "match": "phrase",
+      "reason": "Negatives do not cover plurals, so both forms are listed",
+      "must_not_block": [
+        "custom birthday cake"
+      ]
+    },
+    {
+      "text": "course",
+      "match": "phrase",
+      "reason": "The bakery does not teach",
+      "must_not_block": [
+        "birthday cake to order"
+      ]
+    },
+    {
+      "text": "courses",
+      "match": "phrase",
+      "reason": "The bakery does not teach",
+      "must_not_block": [
+        "celebration cakes bristol"
+      ]
+    },
+    {
+      "text": "classes",
+      "match": "phrase",
+      "reason": "The bakery does not teach",
+      "must_not_block": [
+        "anniversary cake bristol"
+      ]
+    },
+    {
+      "text": "recipe",
+      "match": "phrase",
+      "reason": "People who want to bake it themselves",
+      "must_not_block": [
+        "birthday cake bristol"
+      ]
+    },
+    {
+      "text": "how to",
+      "match": "phrase",
+      "reason": "People who want to bake it themselves",
+      "must_not_block": [
+        "order birthday cake online"
+      ]
+    },
+    {
+      "text": "free birthday cake",
+      "match": "exact",
+      "reason": "Looking for a free cake. Exact only: a phrase negative would also block 'gluten free birthday cake'",
+      "must_not_block": [
+        "gluten free birthday cake"
+      ]
+    }
+  ],
+  "campaigns": [
+    {
+      "name": "Bristol | Cakes | Search",
+      "purpose": "Paid cake orders from people in Bristol who search for one",
+      "locations": "Bristol, people located there (not 'interested in')",
+      "language": "English",
+      "budget": "900",
+      "conversions_last_30_days": 0,
+      "tracking_tested": true,
+      "primary_conversion": "Paid cake order",
+      "observe_only": ["Basket started", "Checkout started"],
+      "values_tested": true,
+      "reason": "One campaign, because both groups share the same place, budget and goal",
+      "assumption": "GBP 30 a day is enough for about 27 clicks at the assumed GBP 1.10",
+      "bidding": {
+        "approach": "maximise_conversions",
+        "reason": "The paid-order event is tested, so the system can learn from it from day one",
+        "assumption": "Order tracking keeps matching the shop's own order list",
+        "change_when": "30 conversions in 30 days: consider a target near the real cost per order, not below it"
+      },
+      "negatives": [
+        {
+          "text": "wedding",
+          "match": "phrase",
+          "reason": "The shop does not offer wedding cakes",
+          "must_not_block": [
+            "anniversary cake bristol"
+          ]
+        },
+        {
+          "text": "bath",
+          "match": "phrase",
+          "reason": "Outside the delivery area, and a common mix-up with nearby Bath",
+          "must_not_block": [
+            "birthday cake bristol"
+          ]
+        }
+      ],
+      "sitelinks": [
+        {
+          "text": "Sizes and Prices",
+          "landing_page": "/sizes",
+          "descriptions": [
+            "See how many each cake serves",
+            "Prices shown before you order"
+          ]
+        },
+        {
+          "text": "Collection Times",
+          "landing_page": "/visit",
+          "descriptions": [
+            "Shop address and opening hours",
+            "Next free collection date"
+          ]
+        },
+        {
+          "text": "Flavours",
+          "landing_page": "/flavours",
+          "descriptions": [
+            "Vegan and gluten free options",
+            "See this month's flavours"
+          ]
+        }
+      ],
+      "callouts": [
+        "Order Online",
+        "Message Included",
+        "Collect in Bristol"
+      ],
+      "structured_snippets": [
+        {
+          "header": "Types",
+          "values": [
+            "Birthday",
+            "Anniversary",
+            "Christening"
+          ]
+        }
+      ],
+      "ad_groups": [
+        {
+          "name": "Birthday cakes",
+          "theme": "birthday cake",
+          "landing_page": "/order/birthday",
+          "reason": "Largest buying need, with its own page",
+          "assumption": "Searchers accept 5 days' notice",
+          "keywords": [
+            {
+              "text": "birthday cake bristol",
+              "match": "exact",
+              "intent": "buy"
+            },
+            {
+              "text": "birthday cakes bristol",
+              "match": "exact",
+              "intent": "buy"
+            },
+            {
+              "text": "custom birthday cake",
+              "match": "phrase",
+              "intent": "buy"
+            },
+            {
+              "text": "personalised birthday cake",
+              "match": "phrase",
+              "intent": "buy"
+            },
+            {
+              "text": "birthday cake to order",
+              "match": "phrase",
+              "intent": "buy"
+            }
+          ],
+          "negatives": [],
+          "ads": [
+            {
+              "headlines": [
+                "Birthday Cakes in Bristol",
+                "Order Your Cake Online",
+                "Pick Size, Flavour, Message",
+                "See Prices Before You Order",
+                "Made to Order in 5 Days",
+                "Collect From Our Bristol Shop",
+                "Vegan and Gluten Free Options",
+                "Not Sure of Size? See Guide"
+              ],
+              "descriptions": [
+                "Choose a size and flavour, add your message and pick a collection date online.",
+                "See the price and how many people each cake serves before you order.",
+                "Made to order with 5 days' notice. Collect in Bristol or choose city delivery."
+              ],
+              "paths": [
+                "birthday",
+                "order"
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Celebration cakes",
+          "theme": "celebration anniversary christening cake",
+          "landing_page": "/order/celebration",
+          "reason": "Different occasions need different wording and photos",
+          "assumption": "Enough searches exist to reach 10 orders. If not, merge into one group",
+          "keywords": [
+            {
+              "text": "celebration cakes bristol",
+              "match": "exact",
+              "intent": "buy"
+            },
+            {
+              "text": "anniversary cake bristol",
+              "match": "phrase",
+              "intent": "buy"
+            },
+            {
+              "text": "christening cake bristol",
+              "match": "phrase",
+              "intent": "buy"
+            }
+          ],
+          "negatives": [],
+          "ads": [
+            {
+              "headlines": [
+                "Celebration Cakes, Bristol",
+                "Anniversary Cakes to Order",
+                "Christening Cakes to Order",
+                "Choose a Collection Date",
+                "Prices Shown Up Front",
+                "Your Message on the Cake",
+                "Order in Three Short Steps",
+                "City Delivery Available"
+              ],
+              "descriptions": [
+                "Order a cake for an anniversary, christening or party. Pick your collection date.",
+                "Choose size, flavour and message online. See the full price before you pay.",
+                "Orders need 5 days' notice. Collect from the shop or have it delivered in Bristol."
+              ],
+              "paths": [
+                "celebration",
+                "order"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "recommendations": [
+    {
+      "what": "Start with exact and phrase match only",
+      "reason": "There is no conversion record, and loose matches would use up a GBP 30 daily budget",
+      "assumption": "These phrases have enough searches in one city",
+      "wrong_if": "Fewer than about 10 clicks a day after two weeks with no budget limit in sight"
+    },
+    {
+      "what": "Keep GBP 900 for 30 days and do not change it in the first 24 days",
+      "reason": "The calculator puts the first fair decision at about day 24",
+      "assumption": "A conversion costs about GBP 27.50, the base case",
+      "wrong_if": "No orders after spending GBP 95, three times the target: check tracking and the page first"
+    },
+    {
+      "what": "Bid on the shop's own name only if a competitor appears above it",
+      "reason": "People searching the name usually arrive anyway",
+      "assumption": "The shop ranks first for its own name",
+      "wrong_if": "A search for the name shows other bakeries first"
+    }
+  ]
+}

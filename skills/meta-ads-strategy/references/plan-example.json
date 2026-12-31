@@ -1,0 +1,118 @@
+{
+  "version": 1,
+  "when_to_read": "Use for a practice draft after reducing the initial two sets to one, or as a template for one market.",
+  "mode": "practice",
+  "channel": "meta",
+  "currency": "GBP",
+  "total_budget": "600",
+  "days": 30,
+  "conversion_delay_days": 5,
+  "target_cpa": "31.50",
+  "proof": [
+    "Price list on the order page",
+    "12 customer reviews supplied by the owner"
+  ],
+  "campaigns": [
+    {
+      "name": "Sales_Cakes_Jan",
+      "objective": "sales",
+      "optimise_for": "Paid cake order (purchase event)",
+      "locations": "People living in Bristol",
+      "quality_check": "Match orders in the platform with the shop's own list each Monday",
+      "budget": "600",
+      "tracking_tested": true,
+      "restricted_category": false,
+      "reason": "The business earns from orders, and the order event has been tested",
+      "assumption": "About 19 orders at the base case, enough to start learning but not to compare several groups",
+      "ad_sets": [
+        {
+          "name": "Bristol_Broad",
+          "budget": "600",
+          "placements": "automatic",
+          "audience": {
+            "type": "broad",
+            "who": "Adults in Bristol, no interests added",
+            "reason": "One city is already small. The opening line picks out people planning a birthday",
+            "assumption": "Enough of them see the ad inside two weeks before a birthday"
+          },
+          "test": {
+            "changes": "hook",
+            "question": "Does the uncertainty about size or the moment of the birthday open better?",
+            "decide_when": "Both ads have run 30 days plus 5 days for late orders",
+            "decision_rule": "End spending at day 30. Compare only if each has ten mature orders and a fair experiment supports a meaningful cost advantage within target. Otherwise close as inconclusive and do not extend spend"
+          },
+          "ads": [
+            {
+              "name": "Objection_WhatSize_Video_v1",
+              "angle": "objection",
+              "hook": "What size cake feeds 14 people?",
+              "proof": "Size guide on the order page",
+              "primary_text": "Pick your size, flavour and message online. See the price and how many it serves before you order, then collect in Bristol.",
+              "benefit": "See the price and how many it serves",
+              "headline": "Birthday cakes, made to order",
+              "description": "5 days' notice",
+              "offer": "Made-to-order cake, collected in Bristol",
+              "landing_page": "/order/birthday",
+              "call_to_action": "Order now",
+              "format": "video",
+              "seconds": 12,
+              "captions": true,
+              "shapes": [
+                "9:16",
+                "4:5"
+              ],
+              "file_sizes": [
+                "1080x1920",
+                "1080x1350"
+              ]
+            },
+            {
+              "name": "Trigger_NextWeek_Video_v1",
+              "angle": "trigger",
+              "hook": "Birthday coming up next week?",
+              "proof": "Next free collection date shown on the order page",
+              "primary_text": "Pick your size, flavour and message online. See the price and how many it serves before you order, then collect in Bristol.",
+              "benefit": "See the price and how many it serves",
+              "headline": "Birthday cakes, made to order",
+              "description": "5 days' notice",
+              "offer": "Made-to-order cake, collected in Bristol",
+              "landing_page": "/order/birthday",
+              "call_to_action": "Order now",
+              "format": "video",
+              "seconds": 12,
+              "captions": true,
+              "shapes": [
+                "9:16",
+                "4:5"
+              ],
+              "file_sizes": [
+                "1080x1920",
+                "1080x1350"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "recommendations": [
+    {
+      "what": "One ad set, two openings",
+      "reason": "600 GBP pays for about 19 orders at target cost: enough to judge the ad set, slightly short of the 630 GBP that two openings need",
+      "assumption": "The owner accepts that the test of openings may end without a clear answer",
+      "wrong_if": "One ad takes nearly all the delivery: then the second opening was never tested"
+    },
+    {
+      "what": "Treat the first month as a test that may only break even",
+      "reason": "The base case is 32.00 GBP per order against a 31.50 GBP target",
+      "assumption": "0.80 GBP per click and 2.5% of clicks ordering, both guesses",
+      "wrong_if": "No orders after about 95 GBP: check tracking and the page before anything else"
+    },
+    {
+      "what": "Do not add a separate ad set for past visitors yet",
+      "reason": "It would split a budget that already covers only one group",
+      "assumption": "Few people visit the order page today",
+      "wrong_if": "The page gets enough visits a month to spend a separate budget on"
+    }
+  ]
+}
